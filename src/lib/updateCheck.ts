@@ -3,11 +3,15 @@
  *
  * Android: Google Play's native in-app updates (expo-in-app-updates wraps the
  * Play Core library). Play itself knows whether a newer build is live on the
- * user's track, and `startUpdate` shows the Play-branded sheet - flexible
- * (dismissible bottom sheet, background download) by default, immediate
- * (blocking full-screen Play UI) when the control plane has escalated the
- * release. Only works for Play-installed builds; on a sideloaded/debug build the
- * native check simply reports no update.
+ * user's track. The soft prompt is our own toast; its Update button opens
+ * Play's immediate flow (full-screen Play page with download progress, then it
+ * installs and restarts the app) so the person sees the update happen. Only
+ * when Play does not allow immediate does it fall back to a flexible update,
+ * which downloads in the background and is installed by the library when the
+ * download finishes (the app restarts), so the toast says that up front.
+ * Escalated releases (control plane) start the immediate flow right away.
+ * Only works for Play-installed builds; on a sideloaded/debug build the native
+ * check simply reports no update.
  *
  * iOS: no OS equivalent exists, so the app compares its own baked version
  * against GET /releases/mobile on the control plane (a 6h-cron cache of the
@@ -136,10 +140,33 @@ async function checkAndroid(): Promise<void> {
       await ExpoInAppUpdates.startUpdate(true)
       return
     }
-    if (!info.flexibleAllowed) return
+    if (!info.immediateAllowed && !info.flexibleAllowed) return
     if (!(await softPromptAllowed())) return
     await recordSoftPrompt()
-    await ExpoInAppUpdates.startUpdate(false)
+    const updates = ExpoInAppUpdates
+    if (info.immediateAllowed) {
+      // Play's full-screen page shows the download and restarts the app when done.
+      showToast('A new version of HearthShelf is ready', {
+        action: {
+          label: 'Update',
+          onPress: () => void updates.startUpdate(true).catch(() => undefined),
+        },
+        durationMs: 10000,
+      })
+      return
+    }
+    showToast('A new version of HearthShelf is ready', {
+      action: {
+        label: 'Update',
+        onPress: () => {
+          void updates.startUpdate(false).catch(() => undefined)
+          showToast('Downloading the update. HearthShelf restarts when it is ready.', {
+            durationMs: 6000,
+          })
+        },
+      },
+      durationMs: 10000,
+    })
   } catch {
     // Play unavailable (sideload, emulator without Play) - nothing to do.
   }
