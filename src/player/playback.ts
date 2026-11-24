@@ -63,6 +63,7 @@ import {
   clearStreamingPending,
 } from './pendingProgress'
 import { breadcrumb } from '@/lib/crashLog'
+import { normalizeChapters } from './chapterMarks'
 import { getQueueState } from './queue'
 import { armRecomputeCooldown, cancelRecomputeCooldown } from './recompute'
 import {
@@ -368,12 +369,18 @@ function preferLivePlayhead(itemId: string, startAt: number): number {
  * straight into <Text> children and trip "Text strings must be rendered within
  * a <Text> component". Logs a breadcrumb when a title needed coercing, so a
  * future occurrence is a clean signal instead of a wall of duplicate RN warnings.
+ *
+ * Also repairs the marks themselves (order, duplicates, gaps, ends past the
+ * book) so every position has one chapter - see chapterMarks.ts.
  */
-function sanitizeChapters(raw: { title?: unknown; start: number; end: number }[]): ChapterMark[] {
-  return raw.map((c, i) => {
-    if (typeof c.title === 'string') return { title: c.title, start: c.start, end: c.end }
-    breadcrumb('chapters', `bad title at index ${i}: ${JSON.stringify(c.title)}`)
-    return { title: '', start: c.start, end: c.end }
+function sanitizeChapters(
+  raw: readonly { title?: unknown; start: number; end: number }[],
+  duration: number,
+): ChapterMark[] {
+  return normalizeChapters(raw, duration, {
+    onBadTitle: (i, title) =>
+      breadcrumb('chapters', `bad title at index ${i}: ${JSON.stringify(title)}`),
+    onRepaired: (summary) => breadcrumb('chapters', `repaired chapter marks: ${summary}`),
   })
 }
 
@@ -616,7 +623,7 @@ export async function playItemById(
     // The play-session already carries chapters - no extra detail fetch needed.
     // Server parts carry none of their own, so these are the book's chapters on
     // the book timeline whatever the source.
-    chapters: sanitizeChapters(session.chapters ?? []),
+    chapters: sanitizeChapters(session.chapters ?? [], session.duration),
   }
   if (source === 'parts') prepareStartPart(itemId, parts!, startAt)
   loadTrack(np, autoPlay)
@@ -711,7 +718,7 @@ async function loadPreview(
         tracks,
         duration: local.duration,
         startPosition: startAt,
-        chapters: sanitizeChapters(local.chapters),
+        chapters: sanitizeChapters(local.chapters, local.duration),
       },
       false,
     )
@@ -735,7 +742,7 @@ async function loadPreview(
         tracks,
         duration: local.duration,
         startPosition: startAt,
-        chapters: sanitizeChapters(local.chapters),
+        chapters: sanitizeChapters(local.chapters, local.duration),
       },
       false,
     )
@@ -780,7 +787,7 @@ async function loadPreview(
       tracks,
       duration,
       startPosition: startAt,
-      chapters: sanitizeChapters(detail.media?.chapters ?? []),
+      chapters: sanitizeChapters(detail.media?.chapters ?? [], duration),
     },
     false,
   )
@@ -909,7 +916,7 @@ async function playFromDownloadOffline(
     tracks,
     duration: local.duration,
     startPosition: startAt,
-    chapters: sanitizeChapters(local.chapters),
+    chapters: sanitizeChapters(local.chapters, local.duration),
   }
   loadTrack(np, autoPlay)
   breadcrumb('play', `${itemId} offline @${Math.round(startAt)}s (${resumed ? 're-entry' : 'new'})`)
@@ -958,7 +965,7 @@ async function refreshOpenBookMetadata(itemId: string): Promise<void> {
     const changed = await refreshDownloadMetadata(itemId)
     if (!changed) return
     const fresh = localSourceFor(itemId)
-    if (fresh) updateChapters(itemId, sanitizeChapters(fresh.chapters))
+    if (fresh) updateChapters(itemId, sanitizeChapters(fresh.chapters, fresh.duration))
   } catch {
     // Cached copy stands; the startup sweep will try again.
   }

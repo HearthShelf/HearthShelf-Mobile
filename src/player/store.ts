@@ -23,6 +23,7 @@ import { pauseAutoPlayback } from './autoBridge'
 // crashLog imports only expo-file-system, so this stays a leaf dependency and
 // cannot cycle back into the player.
 import { breadcrumb } from '@/lib/crashLog'
+import { chapterIndexAt } from './chapterMarks'
 import {
   notePaused,
   suppressNextRewind,
@@ -841,8 +842,9 @@ export function jumpBy(delta: number): void {
 export function currentChapter(): ChapterMark | null {
   const chapters = state.nowPlaying?.chapters
   if (!chapters || chapters.length === 0) return null
-  const pos = state.position
-  return chapters.find((c) => pos >= c.start && pos < c.end) ?? chapters[chapters.length - 1]
+  // Not "the last chapter" when nothing contains the position: on a book with
+  // broken marks that put a listener at the start of the book in its credits.
+  return chapters[chapterIndexAt(chapters, state.position)] ?? null
 }
 
 /**
@@ -860,8 +862,10 @@ export function skipChapter(direction: 1 | -1): 'seeked' | 'finish' | 'none' {
   const chapters = state.nowPlaying?.chapters
   if (!chapters || chapters.length === 0) return 'none'
   haptics.transport()
-  const idx = chapters.findIndex((c) => state.position >= c.start && state.position < c.end)
-  const cur = idx >= 0 ? idx : chapters.length - 1
+  // The chapter the position belongs to, never the last one by default: falling
+  // back to the last chapter made previous-chapter near the start of a book with
+  // broken marks jump to its end (HS-MOBILEAPP-4R).
+  const cur = Math.max(0, chapterIndexAt(chapters, state.position))
   // Going back near the start of a chapter (>3s in) restarts it instead of skipping.
   if (direction === -1 && state.position - chapters[cur].start > 3) {
     requestSeek(chapters[cur].start)

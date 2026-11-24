@@ -916,7 +916,7 @@ class HearthShelfAutoService : MediaLibraryService() {
    *  continuous window, so both are absolute seeks. */
   private fun prevChapter(player: Player) {
     val sec = absolutePositionMs(player) / 1000.0
-    val idx = chapters.indexOfFirst { sec >= it.start && sec < it.end }
+    val idx = chapterIndexAt(sec)
     val intoChapterMs = if (idx >= 0) ((sec - chapters[idx].start) * 1000).toLong() else Long.MAX_VALUE
     if (intoChapterMs > 3000 || idx <= 0) {
       // Restart the current chapter (or the book start if we're in the first).
@@ -931,7 +931,7 @@ class HearthShelfAutoService : MediaLibraryService() {
    *  (matching the phone and CarPlay surfaces). */
   private fun nextChapter(player: Player) {
     val sec = absolutePositionMs(player) / 1000.0
-    val idx = chapters.indexOfFirst { sec >= it.start && sec < it.end }
+    val idx = chapterIndexAt(sec)
     val last = chapters.size - 1
     if (idx in 0 until last) {
       seekToAbsolute(player, (chapters[idx + 1].start * 1000).toLong())
@@ -1688,7 +1688,8 @@ class HearthShelfAutoService : MediaLibraryService() {
     val parsed = parseChapters(session.optJSONArray("chapters"))
     // Fall back to a single full-book chapter when the book has none, so the
     // skip buttons / bookmark / note math still have a chapter to work with.
-    chapters = if (parsed.isNotEmpty()) parsed
+    val usable = normalizeChapters(parsed, absDurationSec)
+    chapters = if (usable.isNotEmpty()) usable
       else listOf(Chapter(title, 0.0, absDurationSec.coerceAtLeast(0.0)))
 
     // Mirror the loaded book into the JS store so the phone UI shows the same
@@ -1849,8 +1850,54 @@ class HearthShelfAutoService : MediaLibraryService() {
   }
 
   /** The chapter containing an absolute position (seconds), or null. */
-  private fun chapterAt(sec: Double): Chapter? =
-    chapters.firstOrNull { sec >= it.start && sec < it.end } ?: chapters.lastOrNull()
+  private fun chapterAt(sec: Double): Chapter? = chapters.getOrNull(chapterIndexAt(sec))
+
+  /**
+   * Make chapter marks contiguous: ordered, one per start (marks under a second
+   * apart are the same mark written twice), each ending where the next begins
+   * and the last at the book's end. Some books carry zero-length, duplicate,
+   * out-of-order or gapped marks, and every lookup here is start <= pos < end,
+   * so a position no mark contained used to fall to the LAST chapter - the
+   * credits - and a seek or chapter skip from there landed at the book's end.
+   * Mirrors normalizeChapters in src/player/chapterMarks.ts.
+   */
+  private fun normalizeChapters(raw: List<Chapter>, durationSec: Double): List<Chapter> {
+    val total = if (durationSec.isFinite() && durationSec > 0) durationSec else 0.0
+    val sorted = raw
+      .filter { it.start.isFinite() && (total <= 0 || it.start < total) }
+      .map { if (it.start < 0) it.copy(start = 0.0) else it }
+      .sortedBy { it.start }
+    val kept = ArrayList<Chapter>()
+    for (c in sorted) {
+      val prev = kept.lastOrNull()
+      if (prev != null && c.start - prev.start < 1.0) {
+        if (c.end - c.start > prev.end - prev.start) kept[kept.size - 1] = c.copy(start = prev.start)
+        continue
+      }
+      kept.add(c)
+    }
+    val out = kept.mapIndexed { i, c ->
+      val next = kept.getOrNull(i + 1)
+      val end = next?.start ?: if (total > 0) total else maxOf(c.end, c.start)
+      c.copy(end = end)
+    }.toMutableList()
+    if (out.size > 1 && out.last().end <= out.last().start) {
+      val gone = out.removeAt(out.size - 1)
+      out[out.size - 1] = out.last().copy(end = gone.start)
+    }
+    return out
+  }
+
+  /** Index of the chapter a position belongs to: the one containing it, else
+   *  the last one already started (gaps and the very end), else the first.
+   *  Never the last chapter just because nothing matched. -1 when empty. */
+  private fun chapterIndexAt(sec: Double): Int {
+    if (chapters.isEmpty()) return -1
+    val containing = chapters.indexOfFirst { sec >= it.start && sec < it.end }
+    if (containing >= 0) return containing
+    val started = chapters.indexOfLast { sec >= it.start }
+    return if (started >= 0) started else 0
+  }
 
   /**
    * Presents CHAPTER-relative position/duration to the car's MediaSession while
@@ -3003,7 +3050,8 @@ class HearthShelfAutoService : MediaLibraryService() {
     bookTitle = b.title
     bookAuthor = b.author
     artUri = b.cover
-    chapters = if (b.chapters.isNotEmpty()) b.chapters
+    val usable = normalizeChapters(b.chapters, absDurationSec)
+    chapters = if (usable.isNotEmpty()) usable
       else listOf(Chapter(b.title, 0.0, absDurationSec.coerceAtLeast(0.0)))
     shownChapterIdx = chapters.indexOfFirst { b.position >= it.start && b.position < it.end }
 

@@ -1469,6 +1469,12 @@ export function PlayerHost() {
       const key = `${np.itemId}:${tracks.length}:${np.url}`
       if (key !== loadedKey.current) {
         loadedKey.current = key
+        // The stall watchdog's clock belongs to the track that ticked last. Left
+        // running, a book started long after the previous one's last tick read
+        // as stalled seconds into its first buffer and was reloaded again and
+        // again before it could start (HS-MOBILEAPP-4X). Start from the new
+        // track's first tick instead (the watchdog arms on the first check).
+        lastProgressAt.current = 0
         lastPlaying.current = null
         lastRate.current = null
         lastVolume.current = null

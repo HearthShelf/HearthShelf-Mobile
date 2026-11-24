@@ -678,6 +678,19 @@ class HearthShelfPlayerService : MediaSessionService() {
         }
         if (state == Player.STATE_READY) endPartWait()
       }
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        // loadTracks calls prepare() BEFORE setting playWhenReady, so the
+        // BUFFERING state change above saw playWhenReady=false and reported "not
+        // buffering". A slow first buffer (a long single-file stream) then
+        // looked like silence to JS's stall watchdog, which reloaded the book
+        // over and over while it was still starting (HS-MOBILEAPP-4X). Report
+        // the buffering state again now that the intent to play is known.
+        if (HearthShelfAutoModule.carPlayer == null) {
+          HearthShelfAutoModule.emitBuffering(
+            waitingForPart || (player.playbackState == Player.STATE_BUFFERING && playWhenReady)
+          )
+        }
+      }
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         // Moving into the next file of a multi-file book: that item still
         // carries the metadata it was built with, so force the chapter subtitle
@@ -797,12 +810,12 @@ class HearthShelfPlayerService : MediaSessionService() {
     val list = tracks.filter { it.url.isNotEmpty() }.sortedBy { it.startOffset }
     if (list.isEmpty()) return@runOnMain
     endPartWait()
-    chapters = parseChapters(chaptersJson)
     bookTitle = title
     bookAuthor = author
     artUri = artworkUri
     trackOffsets = if (list.size > 1) list.map { it.startOffset } else emptyList()
     bookDurationSec = list.last().let { it.startOffset + it.duration }
+    chapters = normalizeChapters(parseChapters(chaptersJson), bookDurationSec)
     val startIdx = chapters.indexOfFirst { startSec >= it.start && startSec < it.end }
     shownChapterIdx = startIdx
     val meta = buildMeta(startIdx)
@@ -944,10 +957,53 @@ class HearthShelfPlayerService : MediaSessionService() {
   // ---- chapter math ----
 
   /** The chapter containing an absolute position (seconds). */
-  private fun chapterAt(posMs: Long): Chapter? {
-    if (chapters.isEmpty()) return null
-    val sec = posMs / 1000.0
-    return chapters.firstOrNull { sec >= it.start && sec < it.end } ?: chapters.last()
+  private fun chapterAt(posMs: Long): Chapter? = chapters.getOrNull(chapterIndexAt(posMs / 1000.0))
+
+  /**
+   * Make chapter marks contiguous: ordered, one per start (marks under a second
+   * apart are the same mark written twice), each ending where the next begins
+   * and the last at the book's end. Some books carry zero-length, duplicate,
+   * out-of-order or gapped marks, and every lookup here is start <= pos < end,
+   * so a position no mark contained used to fall to the LAST chapter - the
+   * credits - and a seek or chapter skip from there landed at the book's end.
+   * Mirrors normalizeChapters in src/player/chapterMarks.ts.
+   */
+  private fun normalizeChapters(raw: List<Chapter>, durationSec: Double): List<Chapter> {
+    val total = if (durationSec.isFinite() && durationSec > 0) durationSec else 0.0
+    val sorted = raw
+      .filter { it.start.isFinite() && (total <= 0 || it.start < total) }
+      .map { if (it.start < 0) it.copy(start = 0.0) else it }
+      .sortedBy { it.start }
+    val kept = ArrayList<Chapter>()
+    for (c in sorted) {
+      val prev = kept.lastOrNull()
+      if (prev != null && c.start - prev.start < 1.0) {
+        if (c.end - c.start > prev.end - prev.start) kept[kept.size - 1] = c.copy(start = prev.start)
+        continue
+      }
+      kept.add(c)
+    }
+    val out = kept.mapIndexed { i, c ->
+      val next = kept.getOrNull(i + 1)
+      val end = next?.start ?: if (total > 0) total else maxOf(c.end, c.start)
+      c.copy(end = end)
+    }.toMutableList()
+    if (out.size > 1 && out.last().end <= out.last().start) {
+      val gone = out.removeAt(out.size - 1)
+      out[out.size - 1] = out.last().copy(end = gone.start)
+    }
+    return out
+  }
+
+  /** Index of the chapter a position belongs to: the one containing it, else
+   *  the last one already started (gaps and the very end), else the first.
+   *  Never the last chapter just because nothing matched. -1 when empty. */
+  private fun chapterIndexAt(sec: Double): Int {
+    if (chapters.isEmpty()) return -1
+    val containing = chapters.indexOfFirst { sec >= it.start && sec < it.end }
+    if (containing >= 0) return containing
+    val started = chapters.indexOfLast { sec >= it.start }
+    return if (started >= 0) started else 0
   }
 
   private fun parseChapters(json: String): List<Chapter> {
