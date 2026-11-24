@@ -45,6 +45,7 @@ import type {
 import { computeListeningStats } from '@hearthshelf/core'
 import { setMeId, setMeType } from './me'
 import { fetchWithTimeout } from './fetchWithTimeout'
+import { coverStampFor } from '../store/libraryEdits'
 
 /** A page of library items plus the total count, for infinite scroll. */
 export interface LibraryItemsPage {
@@ -254,13 +255,18 @@ export function coverUrl(itemId: string, width?: number): string {
   const s = getSession()
   if (!s) return ''
   const base = `${s.serverUrl}/api/items/${encodeURIComponent(itemId)}/cover`
+  // A cover changed from this phone gets a stamp, so the image cache fetches the
+  // new picture instead of serving the old one for the same URL. Only those
+  // covers carry it; every other URL stays exactly as stable as before.
+  const stamp = coverStampFor(itemId)
+  const ts = stamp ? `ts=${stamp}` : ''
   // ABS resizes server-side. Asking for the display width instead of the full
   // jacket is the difference between decoding a ~1600px image per tile and a
   // ~300px one - on a grid screen that is most of the app's image memory.
   // Widths are bucketed so a handful of URLs stay cacheable across screens
   // instead of every tile size minting its own.
-  if (!width) return base
-  return `${base}?width=${coverWidthBucket(width)}`
+  if (!width) return ts ? `${base}?${ts}` : base
+  return `${base}?width=${coverWidthBucket(width)}${ts ? `&${ts}` : ''}`
 }
 
 /** Round a display width up to the next cache-friendly cover size. */

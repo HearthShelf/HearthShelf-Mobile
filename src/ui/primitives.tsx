@@ -515,11 +515,15 @@ export function Cover({
   // tile decodes the full-resolution jacket and throws most of it away, which is
   // the bulk of the app's image memory on a grid screen. Only remote ABS covers
   // are rewritten: a downloaded file:// cover is already local and correctly
-  // sized, and a URL that already carries a query is left alone.
+  // sized, and a URL that already carries a query is left alone (apart from an
+  // ABS cover that only carries its changed-cover stamp, see coverUrl).
   const drawWidth = size ?? width ?? measured
   const sized =
-    src && drawWidth > 0 && /^https?:/i.test(src) && !src.includes('?')
-      ? `${src}?width=${coverWidthBucket(drawWidth * PixelRatio.get())}`
+    src &&
+    drawWidth > 0 &&
+    /^https?:/i.test(src) &&
+    (!src.includes('?') || /\/cover\?ts=\d+$/.test(src))
+      ? `${src}${src.includes('?') ? '&' : '?'}width=${coverWidthBucket(drawWidth * PixelRatio.get())}`
       : src
   // A retry bumps a cache-busting param so the native image pipeline actually
   // refetches instead of replaying its cached failure for the same URI.

@@ -67,6 +67,7 @@ import {
 } from '@/api/abs'
 import { seedWidgetFromHero } from '@/player/widgetNowPlaying'
 import { getProgressState, subscribeProgress, refreshProgress } from '@/store/progress'
+import { getLibraryEditVersion, subscribeLibraryEdits } from '@/store/libraryEdits'
 import { playItemById } from '@/player/playback'
 import {
   setAutoDownloadContinueListening,
@@ -610,6 +611,15 @@ export default function HomeScreen() {
       loadHomeOffline()
     }
   }, [connected, status.phase, loadHomeSafe, loadHomeOffline])
+
+  // A book edited or removed from its page: refresh the shelves without a skeleton.
+  const libraryEditVersion = useSyncExternalStore(subscribeLibraryEdits, getLibraryEditVersion)
+  const seenEditVersion = useRef(libraryEditVersion)
+  useEffect(() => {
+    if (seenEditVersion.current === libraryEditVersion) return
+    seenEditVersion.current = libraryEditVersion
+    if (connected) void loadHome({ silent: true }).catch(() => {})
+  }, [libraryEditVersion, connected, loadHome])
 
   useEffect(() => {
     if (!connected || !nowPlaying) {

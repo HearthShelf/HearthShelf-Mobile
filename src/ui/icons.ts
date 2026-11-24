@@ -152,6 +152,8 @@ export const icons = {
   chevronDown: 'expand-more',
   checkCircleFilled: 'check-circle',
   link: 'link',
+  image: 'image',
+  scan: 'find-replace',
   add: 'add',
   minus: 'remove',
   // Requests / missing books

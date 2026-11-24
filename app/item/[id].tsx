@@ -53,7 +53,7 @@ import {
 } from '@/store/progress'
 import { dismiss as dismissEntity } from '@/store/dismissals'
 import { finishDatePrompt } from '@/ui/FinishDatePrompt'
-import { confirm } from '@/ui/confirm'
+import { choose, confirm } from '@/ui/confirm'
 import { showToast } from '@/ui/Toast'
 import {
   getDownloadsState,
@@ -64,6 +64,20 @@ import {
   downloadFor,
 } from '@/player/downloads'
 import { offlineDetailFor } from '@/player/offlineCatalog'
+import {
+  editAccessFrom,
+  hasAnyEditAccess,
+  NO_EDIT_ACCESS,
+  removeItemFromLibrary,
+  rescanItem,
+  type EditAccess,
+} from '@/api/itemEdit'
+import { adminWriteMessage } from '@/api/admin/errors'
+import {
+  getLibraryEditVersion,
+  notifyLibraryChanged,
+  subscribeLibraryEdits,
+} from '@/store/libraryEdits'
 import { isOfflineMode } from '@/player/syncState'
 import { QUEUED_MESSAGE } from '@/player/pendingActions'
 import {
@@ -161,6 +175,17 @@ export default function ItemDetailScreen() {
   const appOffline = useIsOffline()
   const { retry: retryConnection } = useConnection()
   const [reloadKey, setReloadKey] = useState(0)
+  // What this account may change about the book (edit, cover, remove, rescan).
+  // Read from the same /api/me answer the progress refresh already fetches.
+  const [editAccess, setEditAccess] = useState<EditAccess>(NO_EDIT_ACCESS)
+  // A change made on one of the edit screens reloads this page on the way back.
+  const libraryEditVersion = useSyncExternalStore(subscribeLibraryEdits, getLibraryEditVersion)
+  const seenEditVersion = useRef(libraryEditVersion)
+  useEffect(() => {
+    if (seenEditVersion.current === libraryEditVersion) return
+    seenEditVersion.current = libraryEditVersion
+    setReloadKey((k) => k + 1)
+  }, [libraryEditVersion])
   const wasAppOffline = useRef(appOffline)
   useEffect(() => {
     if (wasAppOffline.current && !appOffline && (offline || error)) setReloadKey((k) => k + 1)
@@ -186,6 +211,7 @@ export default function ItemDetailScreen() {
 
   const chaptersSheetRef = useRef<SheetRef>(null)
   const overflowSheetRef = useRef<SheetRef>(null)
+  const manageSheetRef = useRef<SheetRef>(null)
   const bookmarksSheetRef = useRef<SheetRef>(null)
   const sessionsSheetRef = useRef<SheetRef>(null)
   const addToListRef = useRef<SheetHandle>(null)
@@ -243,6 +269,7 @@ export default function ItemDetailScreen() {
           .then((me) => {
             if (cancelled) return
             setBookmarks(mergeBookmarks(me.bookmarks ?? [], id))
+            setEditAccess(editAccessFrom(me))
           })
           .catch(() => undefined)
 
@@ -512,6 +539,90 @@ export default function ItemDetailScreen() {
     }
   }
 
+  // ---- Fixing the book on the server (edit, match, cover, rescan, remove) ----
+  // These need the server and the right ABS permission; the menu only lists the
+  // ones this account has, and each screen checks again on open.
+
+  const openManage = () => {
+    if (serverDown) {
+      overflowSheetRef.current?.dismiss()
+      show("You're offline - fix this book when you're back online")
+      return
+    }
+    manageSheetRef.current?.present()
+  }
+
+  const openEditor = (screen: 'edit' | 'match' | 'cover') => {
+    manageSheetRef.current?.dismiss()
+    overflowSheetRef.current?.dismiss()
+    router.push(`/item/${detail.id}/${screen}`)
+  }
+
+  const rescan = async () => {
+    manageSheetRef.current?.dismiss()
+    overflowSheetRef.current?.dismiss()
+    show('Rescanning this book...')
+    try {
+      const result = await rescanItem(detail.id)
+      if (result === 'REMOVED') {
+        notifyLibraryChanged()
+        show("The server couldn't find this book's files, so it's marked missing")
+      } else if (result === 'UPDATED') {
+        notifyLibraryChanged()
+        show('Rescanned - the book was updated')
+      } else {
+        show('Rescanned - nothing changed')
+      }
+    } catch (e) {
+      show(adminWriteMessage(e, "Couldn't rescan this book."))
+    }
+  }
+
+  const removeFromLibrary = async () => {
+    manageSheetRef.current?.dismiss()
+    overflowSheetRef.current?.dismiss()
+    // A missing book has no files left to delete, same as the web app.
+    const missing = Boolean(detail.isMissing || detail.isInvalid)
+    const downloaded = download?.status === 'done'
+    const choice = await choose<'keep' | 'delete'>({
+      title: `Remove "${title}"?`,
+      message: [
+        "It will disappear from the library for everyone on this server, and everyone's listening progress for it is lost.",
+        missing
+          ? null
+          : '"Remove" keeps its files on the server, so a scan can add it back. "Remove and delete files" erases them for good.',
+        downloaded ? 'The copy downloaded to this phone is removed too.' : null,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      options: missing
+        ? [{ value: 'keep', label: 'Remove', destructive: true }]
+        : [
+            { value: 'keep', label: 'Remove' },
+            { value: 'delete', label: 'Remove and delete files', destructive: true },
+          ],
+    })
+    if (!choice) return
+    if (choice === 'delete') {
+      const sure = await confirm({
+        title: 'Delete the files for good?',
+        message: `The audio and other files for "${title}" will be erased from the server. This can't be undone.`,
+        confirmLabel: 'Delete files',
+      })
+      if (!sure) return
+    }
+    try {
+      await removeItemFromLibrary(detail.id, choice === 'delete' && !missing)
+    } catch (e) {
+      show(adminWriteMessage(e, "Couldn't remove this book."))
+      return
+    }
+    if (downloaded) void deleteDownload(detail.id)
+    notifyLibraryChanged()
+    showToast(`Removed "${title}"`)
+    router.back()
+  }
+
   const openAuthor = () => {
     const author = meta.authors?.[0]
     if (!author) return
@@ -778,7 +889,43 @@ export default function ItemDetailScreen() {
           destructive
           onPress={() => void hideBook()}
         />
+        {hasAnyEditAccess(editAccess) && !offline && (
+          <SheetRow icon={icons.edit} label="Edit or fix this book" onPress={openManage} />
+        )}
         <FileInfoLine detail={detail} />
+      </Sheet>
+
+      <Sheet
+        ref={manageSheetRef}
+        kicker="Fix this book"
+        title={title}
+        subtitle="Changes are saved on your server, for everyone who uses it."
+        stackBehavior="push"
+      >
+        {editAccess.edit && (
+          <SheetRow icon={icons.edit} label="Edit details" onPress={() => openEditor('edit')} />
+        )}
+        {editAccess.edit && (
+          <SheetRow
+            icon={icons.sparkle}
+            label="Find better details"
+            onPress={() => openEditor('match')}
+          />
+        )}
+        {editAccess.cover && (
+          <SheetRow icon={icons.image} label="Change cover" onPress={() => openEditor('cover')} />
+        )}
+        {editAccess.rescan && (
+          <SheetRow icon={icons.scan} label="Rescan files" onPress={() => void rescan()} />
+        )}
+        {editAccess.remove && (
+          <SheetRow
+            icon={icons.delete}
+            label="Remove from library"
+            destructive
+            onPress={() => void removeFromLibrary()}
+          />
+        )}
       </Sheet>
 
       <Sheet ref={bookmarksSheetRef} title="Bookmarks">

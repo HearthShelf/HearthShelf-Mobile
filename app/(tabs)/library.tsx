@@ -108,6 +108,7 @@ import { useContentInset, useMiniPlayerInset } from '@/ui/useContentInset'
 import { useBackHandler, useSheetBackHandler } from '@/ui/useBackHandler'
 import { useBottomSheetModal } from '@gorhom/bottom-sheet'
 import { useBookSelection } from '@/ui/useBookSelection'
+import { getLibraryEditVersion, subscribeLibraryEdits } from '@/store/libraryEdits'
 import { AzRail, AZ_RAIL_WIDTH } from '@/ui/AzRail'
 import { ScrollTopButton } from '@/ui/ScrollTopButton'
 import { radius, spacing, MAX_FONT_SCALE_FIXED, type Palette } from '@/ui/theme'
@@ -891,6 +892,15 @@ function BooksView({
       cancelled = true
     }
   }, [load, catalogVersion])
+
+  // A book edited or removed from its page: reload quietly, keeping the scroll.
+  const libraryEditVersion = useSyncExternalStore(subscribeLibraryEdits, getLibraryEditVersion)
+  const seenEditVersion = useRef(libraryEditVersion)
+  useEffect(() => {
+    if (seenEditVersion.current === libraryEditVersion) return
+    seenEditVersion.current = libraryEditVersion
+    void load()
+  }, [libraryEditVersion, load])
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
@@ -2005,6 +2015,15 @@ function GroupsView({
       cancelled = true
     }
   }, [load, catalogVersion])
+
+  // A book edited or removed from its page: reload quietly, keeping the scroll.
+  const libraryEditVersion = useSyncExternalStore(subscribeLibraryEdits, getLibraryEditVersion)
+  const seenEditVersion = useRef(libraryEditVersion)
+  useEffect(() => {
+    if (seenEditVersion.current === libraryEditVersion) return
+    seenEditVersion.current = libraryEditVersion
+    void load()
+  }, [libraryEditVersion, load])
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
