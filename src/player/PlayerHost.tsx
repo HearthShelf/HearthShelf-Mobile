@@ -899,6 +899,14 @@ export function PlayerHost() {
           }
           return
         }
+        // Entering car ownership is not a transport command. Without this, a
+        // runtime that started into an already-playing car (syncCarState answers
+        // onCarActive BEFORE republishing the loaded book) still had
+        // lastPlaying=null and a store hydrated as paused, so the flag flip below
+        // made sync() forward Native.pause() to the car: opening the app on the
+        // phone stopped the drive's audio (HS-MOBILEAPP-4Y). Align the marker to
+        // the store first; the car's real state arrives through onCarLoaded.
+        lastPlaying.current = getState().isPlaying
         // Set the flag FIRST so the phone player stands down (stops issuing
         // load/play below) before we touch the car.
         setCarActive(e.active)
