@@ -2537,6 +2537,35 @@ class HearthShelfAutoService : MediaLibraryService() {
     }
   }
 
+  /**
+   * Who is listening, as ABS records it.
+   *
+   * The deviceId used to be the fixed string "hearthshelf-auto" on every phone
+   * for every user. ABS looks devices up by deviceId alone (Device.getOldDeviceByDeviceId),
+   * so every HearthShelf car session in the world shared one device record, and
+   * with no model the session showed as "null null / null". Now: a random id
+   * minted once per install (hex, so it can never contain the "auto"/"ios"/"web"
+   * tokens classifyDevice matches on), plus the phone's real model and SDK level,
+   * which ABS renders as e.g. "Pixel 10 Pro XL SDK 37 / v0.12.0".
+   */
+  private fun carDeviceInfo(): JSONObject {
+    val installId = prefs.getString("carDeviceId", null) ?: java.util.UUID.randomUUID().toString().also {
+      prefs.edit().putString("carDeviceId", it).apply()
+    }
+    val version = try {
+      packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    } catch (e: Exception) {
+      "0"
+    }
+    return JSONObject()
+      .put("deviceId", "hearthshelf-auto-$installId")
+      .put("clientName", "HearthShelf Android Auto")
+      .put("clientVersion", version)
+      .put("manufacturer", Build.MANUFACTURER)
+      .put("model", Build.MODEL)
+      .put("sdkVersion", Build.VERSION.SDK_INT)
+  }
+
   /** POST /api/items/:id/play with the device-info body ABS expects. */
   private fun httpPostPlay(urlStr: String, tok: String): String? {
     return try {
@@ -2549,10 +2578,7 @@ class HearthShelfAutoService : MediaLibraryService() {
         readTimeout = 8000
       }
       val body = JSONObject()
-        .put("deviceInfo", JSONObject()
-          .put("deviceId", "hearthshelf-auto")
-          .put("clientName", "HearthShelf Auto")
-          .put("clientVersion", "0.0.2"))
+        .put("deviceInfo", carDeviceInfo())
         .put("supportedMimeTypes", JSONArray(listOf(
           "audio/mpeg", "audio/mp4", "audio/aac", "audio/flac", "audio/ogg"
         )))

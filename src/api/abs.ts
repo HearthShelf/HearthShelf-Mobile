@@ -12,6 +12,9 @@
  * from being invalidated every time the token rotates. See coverUrl().
  */
 import { Platform } from 'react-native'
+import * as Application from 'expo-application'
+import * as Device from 'expo-device'
+import { getDeviceId } from '../store/settings'
 import { currentServerId, getSession } from './session'
 import type {
   ABSLibrariesResponse,
@@ -1140,15 +1143,26 @@ export async function getStatsHistory(
  *  non-listening sessions their own deviceId makes that filter miss.
  *
  *  Keep any suffix free of the substring "auto" - classifyDevice() matches that
- *  first and would file the session under Android Auto in Recent Listens. */
+ *  first and would file the session under Android Auto in Recent Listens.
+ *
+ *  The deviceId carries the per-install id. It used to be the bare base string
+ *  on every phone for every user, and ABS looks devices up by deviceId alone
+ *  (Device.getOldDeviceByDeviceId), so all HearthShelf phones shared one device
+ *  record and two phones on one account closed each other's sessions. The id is
+ *  a hex UUID, so it cannot add an "auto"/"ios"/"web" token by accident. Model
+ *  and SDK level make ABS show e.g. "Pixel 10 Pro XL SDK 37 / v0.12.0". */
 function mobileDeviceInfo(purpose?: 'download') {
   const isApple = Platform.OS === 'ios'
-  const base = isApple ? 'hearthshelf-mobile-ios' : 'hearthshelf-mobile-android'
+  const install = getDeviceId()
+  const base = `${isApple ? 'hearthshelf-mobile-ios' : 'hearthshelf-mobile-android'}${install ? `-${install}` : ''}`
   return {
     deviceId: purpose ? `${base}-${purpose}` : base,
     clientName: 'HearthShelf Mobile',
     osName: isApple ? 'iOS' : 'Android',
-    clientVersion: '0.0.1',
+    clientVersion: Application.nativeApplicationVersion ?? '0',
+    manufacturer: Device.manufacturer ?? undefined,
+    model: Device.modelName ?? undefined,
+    sdkVersion: !isApple && typeof Platform.Version === 'number' ? Platform.Version : undefined,
   }
 }
 
