@@ -111,6 +111,8 @@ import { hydratePendingBookmarks } from '@/player/pendingBookmarks'
 import { hydrateSessionCache, refreshSessionCache } from '@/player/sessionCache'
 import { subscribeServerReached, setOfflineMode } from '@/player/syncState'
 import { hydrateProgress } from '@/store/progress'
+import { scheduleDuplicateCheck } from '@/api/duplicates'
+import { hydrateDuplicates } from '@/api/duplicateIndex'
 import type { SplashServer } from '@/ui/SplashScreen'
 import { breadcrumb } from '@/lib/crashLog'
 
@@ -626,6 +628,9 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
         // server was previously invisible on this device forever. Self-throttled
         // and delayed well past launch; metadata only, no audio.
         startMetadataSweep()
+        // Spot books the server recorded twice, move the listener's place and any
+        // download onto the copy we keep. Delayed and throttled; best-effort.
+        scheduleDuplicateCheck()
         // Replace any download that is one file too big for the player to open
         // with the server's parts of it. Delayed and serial; skipped on cellular
         // and when the server has no parts to offer.
@@ -967,6 +972,8 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     void hydrateDownloads()
     void hydrateCatalog()
+    // Which entries are the same book twice, so offline lists and downloads agree.
+    void hydrateDuplicates()
     // Last-known server listening history for downloaded books, so Recent Listens
     // has something to show on an offline start.
     void hydrateSessionCache()

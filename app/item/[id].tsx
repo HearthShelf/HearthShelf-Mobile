@@ -88,6 +88,11 @@ import {
 import { mergeBookmarks, removeBookmarkPending } from '@/player/pendingBookmarks'
 import { requestSeek } from '@/player/store'
 import { playItemById } from '@/player/playback'
+import { resolveOpenId } from '@/player/duplicateResolve'
+import { duplicateGroupOf, duplicatesVersion, subscribeDuplicates } from '@/api/duplicateIndex'
+import { probeLibrary } from '@/api/duplicates'
+import { getMeType } from '@/api/me'
+import { currentServerId } from '@/api/session'
 import { AddToListSheet } from '@/player/AddToListSheet'
 import type { SheetHandle } from '@/player/sheets'
 import {
@@ -209,6 +214,19 @@ export default function ItemDetailScreen() {
   // Every book open goes skeleton -> loaded, so this fired every single time.
   const goToTab = useGoToTab()
 
+  // The server can record one book twice. Opening the extra entry (an old link,
+  // Continue Listening, a download) lands on the copy we keep instead.
+  const duplicatesSeen = useSyncExternalStore(subscribeDuplicates, duplicatesVersion)
+  useEffect(() => {
+    if (!id) return
+    const target = resolveOpenId(id)
+    if (target !== id) router.replace(`/item/${target}${from ? `?from=${from}` : ''}`)
+  }, [id, from, duplicatesSeen, router])
+  const duplicateGroup = useMemo(
+    () => (id && duplicatesSeen >= 0 ? duplicateGroupOf(currentServerId(), id) : null),
+    [id, duplicatesSeen],
+  )
+
   const chaptersSheetRef = useRef<SheetRef>(null)
   const overflowSheetRef = useRef<SheetRef>(null)
   const manageSheetRef = useRef<SheetRef>(null)
@@ -261,6 +279,9 @@ export default function ItemDetailScreen() {
         if (cancelled) return
         setDetail(d)
         setOffline(false)
+        // A copy the server can no longer find may be the extra entry of a book
+        // recorded twice; look for the one at the same place so we can switch.
+        if (d.isMissing || d.isInvalid) void probeLibrary(d.libraryId).catch(() => undefined)
 
         // Progress + bookmarks ride the same /api/me call; both are best-effort.
         // Merge pending local writes over the server list so a bookmark added
@@ -821,6 +842,14 @@ export default function ItemDetailScreen() {
             </AppText>
           </View>
         )}
+        {duplicateGroup && editAccess.remove && !offline && (
+          <DuplicateNotice
+            canClean={getMeType() === 'admin' || getMeType() === 'root'}
+            onClean={() =>
+              router.push(`/settings/admin/libraries/${duplicateGroup.keeper.libraryId}/tools`)
+            }
+          />
+        )}
         <Hero
           detail={detail}
           title={title}
@@ -1298,6 +1327,30 @@ function NotesSection({ onOpen }: { onOpen: () => void }) {
         </View>
       </View>
     </Pressable>
+  )
+}
+
+// ---- Duplicate entry ----
+
+/** Shown to people who may remove books when the server lists this one twice. */
+function DuplicateNotice({ canClean, onClean }: { canClean: boolean; onClean: () => void }) {
+  const colors = useColors()
+  const styles = useStyles()
+  const body = (
+    <View style={styles.offlineChip}>
+      <Icon name={icons.info} size={14} color={colors.brandHearth} />
+      <AppText variant="caption" color={colors.textMuted}>
+        {canClean
+          ? 'Your server lists this book twice · Clean up'
+          : 'Your server lists this book twice · ask your server admin to clean it up'}
+      </AppText>
+    </View>
+  )
+  if (!canClean) return body
+  return (
+    <Touchable accessibilityRole="button" onPress={onClean}>
+      {body}
+    </Touchable>
   )
 }
 

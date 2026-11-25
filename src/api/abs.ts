@@ -45,7 +45,13 @@ import type {
   ABSCollection,
   ABSPlaylist,
 } from '@hearthshelf/core'
-import { computeListeningStats } from '@hearthshelf/core'
+import {
+  ABS_ENDPOINTS,
+  computeListeningStats,
+  hideDuplicateItems,
+  type ProgressCarryPatch,
+} from '@hearthshelf/core'
+import { duplicateIndexFor, learnFromWholeLibrary } from './duplicateIndex'
 import { setMeId, setMeType } from './me'
 import { fetchWithTimeout } from './fetchWithTimeout'
 import { coverStampFor } from '../store/libraryEdits'
@@ -290,6 +296,15 @@ export function libraryDownloadUrl(libraryId: string, itemIds: string[]): string
 
 // ---- Library browsing ----
 
+/**
+ * Drop the extra copy of any book the server recorded twice, when the copy we
+ * keep is in the same list (see src/api/duplicateIndex.ts). Every list read
+ * below goes through this, so Home, Library, search and series agree.
+ */
+function withoutDuplicates<T extends { id: string }>(items: T[]): T[] {
+  return hideDuplicateItems(items, duplicateIndexFor(currentServerId()))
+}
+
 export async function getLibraries(): Promise<ABSLibrary[]> {
   const data = await absRequest<ABSLibrariesResponse>('/api/libraries')
   return data.libraries
@@ -303,7 +318,8 @@ export async function getLibraryItems(
   const data = await absRequest<ABSLibraryItemsResponse>(
     `/api/libraries/${libraryId}/items?page=${page}&limit=${limit}&minified=1`,
   )
-  return data.results
+  if (limit === 0) learnFromWholeLibrary(currentServerId() ?? '', libraryId, data.results)
+  return withoutDuplicates(data.results)
 }
 
 /**
@@ -325,11 +341,19 @@ export async function getLibraryItemsPage(
   const data = await absRequest<ABSLibraryItemsResponse>(
     `/api/libraries/${libraryId}/items?page=${page}&limit=${limit}${minified ? '&minified=1' : ''}`,
   )
-  return { results: data.results, total: data.total, page: data.page, limit: data.limit }
+  // limit=0 is the whole library: everything needed to spot every duplicate.
+  if (limit === 0) learnFromWholeLibrary(currentServerId() ?? '', libraryId, data.results)
+  const results = withoutDuplicates(data.results)
+  // Keep the count honest about what is shown, or a paged list never reaches its end.
+  const total = Math.max(results.length, data.total - (data.results.length - results.length))
+  return { results, total, page: data.page, limit: data.limit }
 }
 
 export async function getPersonalized(libraryId: string): Promise<ABSShelf[]> {
-  return absRequest<ABSShelf[]>(`/api/libraries/${libraryId}/personalized`)
+  const shelves = await absRequest<ABSShelf[]>(`/api/libraries/${libraryId}/personalized`)
+  return shelves.map((s) =>
+    s.type === 'book' ? { ...s, entities: withoutDuplicates(s.entities) } : s,
+  )
 }
 
 // The entire library in one request (limit=0), NOT minified - so items carry the
@@ -340,6 +364,7 @@ async function fetchAllLibraryItems(libraryId: string): Promise<ABSLibraryItem[]
   const data = await absRequest<ABSLibraryItemsResponse>(
     `/api/libraries/${libraryId}/items?limit=0`,
   )
+  learnFromWholeLibrary(currentServerId() ?? '', libraryId, data.results)
   return data.results
 }
 
@@ -372,9 +397,9 @@ export function invalidateAllLibraryItemsCache(): void {
 
 export async function getAllLibraryItems(libraryId: string): Promise<ABSLibraryItem[]> {
   const hit = allItemsCache.get(libraryId)
-  if (hit && Date.now() - hit.at < ALL_ITEMS_CACHE_MS) return hit.items
+  if (hit && Date.now() - hit.at < ALL_ITEMS_CACHE_MS) return withoutDuplicates(hit.items)
   const flight = allItemsInFlight.get(libraryId)
-  if (flight) return flight
+  if (flight) return flight.then(withoutDuplicates)
   const p = fetchAllLibraryItems(libraryId)
     .then((items) => {
       allItemsCache.set(libraryId, { at: Date.now(), items })
@@ -384,7 +409,7 @@ export async function getAllLibraryItems(libraryId: string): Promise<ABSLibraryI
       allItemsInFlight.delete(libraryId)
     })
   allItemsInFlight.set(libraryId, p)
-  return p
+  return p.then(withoutDuplicates)
 }
 
 // ---- Series / Authors / Narrators (Library view selector) ----
@@ -450,7 +475,7 @@ async function fetchLibrarySeries(libraryId: string): Promise<ABSSeries[]> {
       `/api/libraries/${libraryId}/series?limit=${limit}&page=${page}`,
     )
     const results = data.results ?? []
-    out.push(...results)
+    out.push(...results.map((s) => ({ ...s, books: withoutDuplicates(s.books ?? []) })))
     if (results.length < limit) break
   }
   return out
@@ -505,7 +530,7 @@ export async function getSeriesWithBooks(
   const data = await absRequest<ABSLibraryItemsResponse>(
     `/api/libraries/${libraryId}/items?filter=${filter}&sort=sequence&limit=500&minified=1`,
   )
-  const books = data.results ?? []
+  const books = withoutDuplicates(data.results ?? [])
   if (!books.length) return null
   // The filtered item list carries no series NAME, so take it from the books'
   // own series metadata (every item in the result belongs to this series). That
@@ -564,7 +589,8 @@ export function avatarUrl(userId: string): string {
 
 /** An author's books (for the group drilldown) - richer than the library list. */
 export async function getAuthorDetail(authorId: string): Promise<ABSAuthorDetail> {
-  return absRequest<ABSAuthorDetail>(`/api/authors/${authorId}?include=items`)
+  const author = await absRequest<ABSAuthorDetail>(`/api/authors/${authorId}?include=items`)
+  return { ...author, libraryItems: withoutDuplicates(author.libraryItems ?? []) }
 }
 
 /**
@@ -609,8 +635,52 @@ export async function searchLibraryAll(
   query: string,
   limit = 25,
 ): Promise<ABSSearchResponse> {
+  const data = await searchLibraryRaw(libraryId, query, limit)
+  const kept = new Set(
+    withoutDuplicates((data.book ?? []).map((b) => b.libraryItem)).map((i) => i.id),
+  )
+  return { ...data, book: (data.book ?? []).filter((b) => kept.has(b.libraryItem.id)) }
+}
+
+/** The search answer as the server sent it, duplicates included (for spotting them). */
+export async function searchLibraryRaw(
+  libraryId: string,
+  query: string,
+  limit = 25,
+): Promise<ABSSearchResponse> {
   const q = encodeURIComponent(query)
   return absRequest<ABSSearchResponse>(`/api/libraries/${libraryId}/search?q=${q}&limit=${limit}`)
+}
+
+/** Items the server flags as missing or unreadable (ABS filter=issues), minified. */
+export async function getLibraryIssueItems(
+  libraryId: string,
+  limit = 200,
+): Promise<ABSLibraryItem[]> {
+  const data = await absRequest<ABSLibraryItemsResponse>(
+    `${ABS_ENDPOINTS.libraryItems(libraryId)}?filter=issues&limit=${limit}&minified=1`,
+  )
+  return data.results ?? []
+}
+
+/** Write the caller's progress on one book (PATCH /api/me/progress/:id). */
+export async function patchMyProgress(itemId: string, patch: ProgressCarryPatch): Promise<void> {
+  await absRequest<void>(ABS_ENDPOINTS.meProgressUpdate(itemId), {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+/**
+ * Remove a duplicate book ENTRY from the server's database.
+ *
+ * NEVER add `?hard=1` here. A duplicate shares its folder on disk with the copy
+ * being kept; hard=1 tells the server to delete that folder, which would erase
+ * the real book. Without it only the extra database row (and that row's
+ * progress, playlist slots and cover cache) goes away; the files are untouched.
+ */
+export async function removeDuplicateEntry(itemId: string): Promise<void> {
+  await adminRequest<void>(ABS_ENDPOINTS.itemDelete(itemId), { method: 'DELETE' })
 }
 
 /**
@@ -652,7 +722,7 @@ export async function findOwnedItemByAsin(asin: string): Promise<string | null> 
 
 export async function getItemsInProgress(): Promise<ABSLibraryItem[]> {
   const data = await absRequest<ABSItemsInProgressResponse>('/api/me/items-in-progress')
-  return data.libraryItems
+  return withoutDuplicates(data.libraryItems)
 }
 
 /** The caller's full progress list, for the Library screen's In progress/Finished filters. */

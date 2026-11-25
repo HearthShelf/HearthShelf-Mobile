@@ -54,6 +54,7 @@ import {
   migrateOversizedDownloads,
   type DownloadEntry,
 } from './downloads'
+import { resolveOpenId } from './duplicateResolve'
 import { partsFor, partTracks, partIndexAt, preparePart } from './parts'
 import type { HSPart } from '@/api/abs'
 import {
@@ -454,6 +455,9 @@ export async function playItemById(
     preferLocal?: boolean
   } = {},
 ): Promise<void> {
+  // An old link, a download or a Continue Listening row can still name the extra
+  // entry of a book the server recorded twice; play the copy we keep instead.
+  itemId = resolveOpenId(itemId)
   // Every resume path below reads the progress store to decide where to land, and
   // that store is hydrated from disk by an unawaited read started at mount. After
   // an unclean death the listener taps play seconds after launch - on the player

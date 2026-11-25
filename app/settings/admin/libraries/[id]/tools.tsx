@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import type { LibraryDraftState } from '@/admin/LibraryDraft'
 import { LibraryDraftScreen } from '@/admin/LibraryDraftScreen'
 import { TypedConfirm } from '@/admin/TypedConfirm'
+import { DuplicateEntries } from '@/admin/DuplicateEntries'
 import { useAdminWrite } from '@/admin/useAdminWrite'
 import {
   matchAllLibraryItems,
@@ -96,6 +97,8 @@ function Tools({ state }: { state: LibraryDraftState }) {
           last
         />
       </SettingsGroup>
+
+      {library.mediaType === 'book' ? <DuplicateEntries libraryId={library.id} /> : null}
 
       <TypedConfirm
         ref={removeSheet}

@@ -1460,3 +1460,93 @@ export function localSourceFor(itemId: string): DownloadEntry | null {
 export function localCoverFor(itemId: string): string | null {
   return state.byId.get(itemId)?.coverUri ?? null
 }
+
+/**
+ * Hand a download made under a duplicate entry of a book to the copy the app
+ * keeps (see src/api/duplicateIndex.ts).
+ *
+ * Both entries are one folder on the server, so the files on disk are the same
+ * book either way; only the id they are filed under changes. Moving them (rather
+ * than downloading again) keeps the book playable offline the whole time, and
+ * listening after the move is reported against the kept entry, which is the one
+ * that survives a cleanup.
+ *
+ * - 'moved': the files now live under `toId`.
+ * - 'dropped': `toId` already had its own finished download, so the extra copy
+ *   was deleted to give the space back.
+ * - 'kept': nothing changed - the copy is still downloading, being reworked, or
+ *   loaded in the player right now; a later check tries again.
+ */
+export async function adoptDownload(
+  fromId: string,
+  toId: string,
+): Promise<'moved' | 'dropped' | 'kept'> {
+  if (!fromId || !toId || fromId === toId) return 'kept'
+  const from = state.byId.get(fromId)
+  if (!from || from.status !== 'done' || active.has(fromId) || migrationActive.has(fromId))
+    return 'kept'
+  try {
+    const { getState } = await import('./store')
+    if (getState().nowPlaying?.itemId === fromId) return 'kept'
+  } catch {
+    return 'kept'
+  }
+  const to = state.byId.get(toId)
+  if (to) {
+    if (to.status !== 'done') return 'kept'
+    await deleteDownload(fromId)
+    return 'dropped'
+  }
+  const oldDir = itemDir(fromId)
+  const newDir = itemDir(toId)
+  const moved: { name: string }[] = []
+  try {
+    if (newDir.exists) return 'kept'
+    newDir.create({ intermediates: true })
+    for (const entry of oldDir.list()) {
+      if (!(entry instanceof File)) continue
+      const name = baseName(entry.uri)
+      await entry.move(new File(newDir, name))
+      moved.push({ name })
+    }
+  } catch {
+    // Put back what already moved so the old entry still plays.
+    for (const { name } of moved) {
+      try {
+        await new File(newDir, name).move(new File(oldDir, name))
+      } catch {
+        // Nothing more to do; the next hydrate drops tracks it cannot find.
+      }
+    }
+    try {
+      if (newDir.exists && newDir.list().length === 0) newDir.delete()
+    } catch {
+      // ignore
+    }
+    return 'kept'
+  }
+  const rebased = rebaseEntry({ ...from, itemId: toId })
+  const byId = new Map(state.byId)
+  byId.delete(fromId)
+  byId.set(toId, rebased)
+  emit({ byId })
+  persist()
+  try {
+    if (oldDir.exists && oldDir.list().length === 0) oldDir.delete()
+  } catch {
+    // An empty folder left behind is swept as an orphan later.
+  }
+  void removeCatalogItem(fromId)
+  void backfillFromDownloads([
+    {
+      id: toId,
+      libraryId: 'offline',
+      title: from.title,
+      author: from.author,
+      duration: from.duration,
+      addedAt: 0,
+    },
+  ])
+  breadcrumb('downloads', `moved download ${fromId.slice(0, 8)} to kept copy ${toId.slice(0, 8)}`)
+  return 'moved'
+}
