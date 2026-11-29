@@ -30,6 +30,7 @@ import {
   updateUser,
 } from '@/api/admin/users'
 import { avatarUrl } from '@/api/abs'
+import { getHsPermissions } from '@/api/hsDuplicates'
 import { confirm } from '@/ui/confirm'
 import { AppText, Avatar, type SheetRef } from '@/ui/primitives'
 import { SettingsGroup, SettingsLabel, SettingsPanel, SettingsRow } from '@/ui/settingsControls'
@@ -55,6 +56,7 @@ function UserDetail() {
   const self = useSelfAccount()
   const detail = useAdminResource(() => getUserDetail(id))
   const linked = useAdminResource(getLinkedAbsUserIds)
+  const hsPerms = useAdminResource(getHsPermissions)
   const machine = useMachineCheck()
   const rawStats = useAdminResource(() => getUserListeningStats(id))
   const sessions = usePagedList(
@@ -110,7 +112,15 @@ function UserDetail() {
     newest ? newest.updatedAt || newest.startedAt || 0 : 0,
   )
   const seen = lastActive > 0 ? fmtSessDate(lastActive) : null
-  const grants = PERM_TOGGLES.filter((t) => permissions[t.key] === true)
+  const isAdminType = user.type === 'admin' || user.type === 'root'
+  const hsCatalog = hsPerms.data?.catalog ?? {}
+  const hsGrants = isAdminType
+    ? Object.keys(hsCatalog)
+    : (hsPerms.data?.grants?.[user.id] ?? []).filter((k) => hsCatalog[k])
+  const grants = [
+    ...PERM_TOGGLES.filter((t) => permissions[t.key] === true),
+    ...hsGrants.map((k) => ({ key: `hs-${k}`, label: hsCatalog[k]?.label ?? k })),
+  ]
 
   function openEditor(screen: 'account' | 'permissions' | 'password') {
     router.push({ pathname: `/settings/admin/users/${screen}`, params: { id: user.id } })

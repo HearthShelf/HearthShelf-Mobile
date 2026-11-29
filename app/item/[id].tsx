@@ -92,6 +92,7 @@ import { resolveOpenId } from '@/player/duplicateResolve'
 import { duplicateGroupOf, duplicatesVersion, subscribeDuplicates } from '@/api/duplicateIndex'
 import { probeLibrary } from '@/api/duplicates'
 import { getMeType } from '@/api/me'
+import { getCleanupAccess, type CleanupAccess } from '@/api/hsDuplicates'
 import { currentServerId } from '@/api/session'
 import { AddToListSheet } from '@/player/AddToListSheet'
 import type { SheetHandle } from '@/player/sheets'
@@ -226,6 +227,27 @@ export default function ItemDetailScreen() {
     () => (id && duplicatesSeen >= 0 ? duplicateGroupOf(currentServerId(), id) : null),
     [id, duplicatesSeen],
   )
+  // Who may clean this up is only worth asking once the book is known to be listed
+  // twice. Null until the server answers.
+  const [cleanupAccess, setCleanupAccess] = useState<CleanupAccess | null>(null)
+  const hasDuplicateGroup = duplicateGroup !== null
+  useEffect(() => {
+    if (!hasDuplicateGroup) return
+    let cancelled = false
+    getCleanupAccess()
+      .then((a) => {
+        if (!cancelled) setCleanupAccess(a)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [hasDuplicateGroup])
+  // The server's own cleanup needs only HearthShelf's permission. On an older
+  // server the in-app cleanup still needs an admin with Delete.
+  const isAdminAccount = getMeType() === 'admin' || getMeType() === 'root'
+  const canCleanDuplicate =
+    cleanupAccess === 'hs' || (cleanupAccess === 'legacy' && isAdminAccount && editAccess.remove)
 
   const chaptersSheetRef = useRef<SheetRef>(null)
   const overflowSheetRef = useRef<SheetRef>(null)
@@ -842,11 +864,15 @@ export default function ItemDetailScreen() {
             </AppText>
           </View>
         )}
-        {duplicateGroup && editAccess.remove && !offline && (
+        {duplicateGroup && (canCleanDuplicate || editAccess.remove) && !offline && (
           <DuplicateNotice
-            canClean={getMeType() === 'admin' || getMeType() === 'root'}
+            canClean={canCleanDuplicate}
             onClean={() =>
-              router.push(`/settings/admin/libraries/${duplicateGroup.keeper.libraryId}/tools`)
+              router.push(
+                cleanupAccess === 'hs'
+                  ? '/settings/duplicates'
+                  : `/settings/admin/libraries/${duplicateGroup.keeper.libraryId}/tools`,
+              )
             }
           />
         )}

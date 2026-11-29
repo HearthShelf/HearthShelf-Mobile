@@ -15,6 +15,7 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router'
 import { useConnection } from '@/api/ConnectionProvider'
 import { ADMIN_SECTIONS } from '@/admin/sections'
 import { getClubs } from '@/api/clubs'
+import { getCleanupAccess } from '@/api/hsDuplicates'
 import { FULL_VERSION } from '@/lib/config'
 import { WhatsNewModal } from '@/ui/WhatsNew'
 import { getSettingsState, setSetting, subscribeSettings } from '@/store/settings'
@@ -216,6 +217,27 @@ export default function MoreScreen() {
     }, [s.clubsEnabled]),
   )
 
+  // A listener an admin trusted with duplicate cleanup gets a way to it here, since
+  // they have no Server Admin. Admins reach it from library tools and book pages.
+  const [canCleanDuplicates, setCanCleanDuplicates] = useState(false)
+  useFocusEffect(
+    useCallback(() => {
+      if (activeRole === 'admin') {
+        setCanCleanDuplicates(false)
+        return
+      }
+      let cancelled = false
+      getCleanupAccess()
+        .then((access) => {
+          if (!cancelled) setCanCleanDuplicates(access === 'hs')
+        })
+        .catch(() => undefined)
+      return () => {
+        cancelled = true
+      }
+    }, [activeRole]),
+  )
+
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
 
   const displayName = user?.fullName || user?.username || 'You'
@@ -366,6 +388,19 @@ export default function MoreScreen() {
                     title="Server Admin"
                     desc="Manage this server, its users, and libraries."
                     onPress={() => router.push('/settings/admin')}
+                    last
+                  />
+                </SettingsGroup>
+              </View>
+            ) : canCleanDuplicates ? (
+              <View>
+                <SettingsLabel>Your server</SettingsLabel>
+                <SettingsGroup>
+                  <SettingsRow
+                    icon="content-copy"
+                    title="Duplicate books"
+                    desc="Clean up books the server lists twice."
+                    onPress={() => router.push('/settings/duplicates')}
                     last
                   />
                 </SettingsGroup>

@@ -38,6 +38,9 @@ export default function SettingsLayout() {
   const router = useRouter()
   const pathname = usePathname()
   const inAdmin = pathname.startsWith('/settings/admin')
+  // Duplicate cleanup is not under Server Admin (people other than admins may use
+  // it), but like it, it only reads and writes the live server.
+  const inDuplicates = pathname === '/settings/duplicates'
   const hideTabs = inAdmin
   const offline = useIsOffline()
   const blurTarget = useScreenBlurTarget()
@@ -108,17 +111,22 @@ export default function SettingsLayout() {
           <Stack.Screen name="player-buttons" options={{ title: 'Player buttons' }} />
           <Stack.Screen name="navigation" options={{ title: 'Navigation' }} />
           <Stack.Screen name="queue" options={{ title: 'Queue' }} />
+          <Stack.Screen name="duplicates" options={{ title: 'Duplicate books' }} />
           {/* TEMP diagnostics dump - remove with app/settings/diagnostics.tsx */}
           <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
         </Stack>
       </BlurTargetView>
       {/* Every Server Admin page reads and writes the live server, so offline the
           whole section is one honest splash rather than ~30 pages of spinners. */}
-      {inAdmin && offline ? (
+      {(inAdmin || inDuplicates) && offline ? (
         <View style={StyleSheet.absoluteFill}>
           <OfflineSplash
-            title="Server Admin needs a connection"
-            body="Reconnect to your server to manage it. Your downloaded books still play."
+            title={inAdmin ? 'Server Admin needs a connection' : 'Cleanup needs a connection'}
+            body={
+              inAdmin
+                ? 'Reconnect to your server to manage it. Your downloaded books still play.'
+                : 'Reconnect to your server to clean up duplicate books. Your downloaded books still play.'
+            }
             onBack={() => router.dismissTo('/settings')}
             backLabel="Back to settings"
           />
