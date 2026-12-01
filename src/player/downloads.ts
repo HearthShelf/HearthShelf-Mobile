@@ -26,12 +26,15 @@ import { Paths, File, Directory } from 'expo-file-system'
 import { createDownloadResumable, type DownloadResumable } from 'expo-file-system/legacy'
 import type { ABSChapter } from '@hearthshelf/core'
 import {
+  ABSRequestError,
   startPlay,
   mediaUrl,
   coverUrl,
   closeSession,
   getItemDetail,
+  getLibraries,
   getLibrarySeries,
+  searchLibrary,
 } from '@/api/abs'
 import { getSession } from '@/api/session'
 import {
@@ -793,6 +796,106 @@ export async function cancelDownload(itemId: string): Promise<void> {
     active.delete(itemId)
   }
   await deleteDownload(itemId)
+}
+
+function normalizeTitle(s: string | null | undefined): string {
+  return (s ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/**
+ * The server's current copy of a book whose own id is gone. Replacing a book's
+ * file on the server often makes it a NEW library item (and deletes the old
+ * one), so the downloaded id answers 404 forever. Look it up by title, preferring
+ * the same author and a copy the server can play.
+ */
+async function findReplacement(
+  oldId: string,
+  title: string,
+  author: string,
+): Promise<string | null> {
+  const wantTitle = normalizeTitle(title)
+  if (!wantTitle) return null
+  const wantAuthor = normalizeTitle(author)
+  const libraries = (await getLibraries()).filter((l) => l.mediaType === 'book')
+  for (const lib of libraries) {
+    const hits = await searchLibrary(lib.id, title, 10).catch(() => [])
+    for (const item of hits) {
+      // The old entry itself can still be listed as missing; it is not a copy.
+      if (item.id === oldId || item.isMissing || item.isInvalid) continue
+      const meta = item.media?.metadata
+      if (normalizeTitle(meta?.title) !== wantTitle) continue
+      if (wantAuthor && !normalizeTitle(meta?.authorName).includes(wantAuthor)) continue
+      return item.id
+    }
+  }
+  return null
+}
+
+async function itemExists(itemId: string): Promise<boolean> {
+  try {
+    const detail = await getItemDetail(itemId)
+    return !detail.isMissing && !detail.isInvalid
+  } catch (e) {
+    if (e instanceof ABSRequestError && e.status === 404) return false
+    throw e
+  }
+}
+
+export type RedownloadResult =
+  { kind: 'started'; itemId: string; replaced: boolean } | { kind: 'not_found' }
+
+/**
+ * Throw away a book's local copy and download the server's current one.
+ *
+ * For a download the server can no longer serve: a retry resumes the old files
+ * and the old resume point, so it keeps failing (404) once the file on the
+ * server was replaced. This starts clean instead. When the book's own id is
+ * gone, it finds the replacement by title and author, moves the local listening
+ * place to it if that copy has none, and downloads that.
+ *
+ * The old copy is only removed once a target is known, so a book that is simply
+ * not on the server any more keeps playing offline.
+ */
+export async function redownloadItem(itemId: string): Promise<RedownloadResult> {
+  const entry = state.byId.get(itemId)
+  const title = entry?.title ?? ''
+  const author = entry?.author ?? ''
+
+  let targetId: string | null = itemId
+  if (!(await itemExists(itemId))) targetId = await findReplacement(itemId, title, author)
+  if (!targetId) {
+    breadcrumb('downloads', `redownload ${itemId.slice(0, 8)}: not on the server any more`)
+    return { kind: 'not_found' }
+  }
+  const replaced = targetId !== itemId
+
+  if (replaced) {
+    // Dynamic import: progress imports from this module's dependents, and the
+    // place only needs moving on this rare path.
+    const { progressFor, recordLocalProgress } = await import('@/store/progress')
+    const old = progressFor(itemId)
+    const current = progressFor(targetId)
+    if (old && old.currentTime > 0 && !current) {
+      recordLocalProgress(targetId, old.currentTime, old.duration)
+    }
+  }
+
+  breadcrumb(
+    'downloads',
+    `redownload ${itemId.slice(0, 8)}${replaced ? ` as ${targetId.slice(0, 8)}` : ''}`,
+  )
+  await deleteDownload(itemId)
+  // The replacement may already be downloaded (or downloading); keep that copy.
+  const existing = state.byId.get(targetId)
+  if (existing && (existing.status === 'done' || existing.status === 'downloading')) {
+    return { kind: 'started', itemId: targetId, replaced }
+  }
+  if (existing) await deleteDownload(targetId)
+  void downloadItem(targetId, title, author)
+  return { kind: 'started', itemId: targetId, replaced }
 }
 
 /** Delete a downloaded (or partially downloaded) book and free its space. */

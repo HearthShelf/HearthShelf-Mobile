@@ -16,6 +16,7 @@ import {
   cancelDownload,
   deleteDownload,
   downloadItem,
+  redownloadItem,
   totalBytes,
   diskSpace,
   UNLIMITED_BYTES,
@@ -48,6 +49,12 @@ function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
   const mb = bytes / (1024 * 1024)
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
+}
+
+/** The server no longer has the file this download was made from. Retrying the
+ *  same copy can only fail again; it needs downloading afresh. */
+function isGoneFromServer(e: DownloadEntry): boolean {
+  return /404|not found|410/.test((e.error || '').toLowerCase())
 }
 
 /** A plain-language failure reason for a failed download, with how far it got so
@@ -120,6 +127,42 @@ export default function StorageScreen() {
       return
     }
     void downloadItem(e.itemId, e.title, e.author)
+  }
+
+  // Throw the local copy away and download the server's current one. Finds the
+  // book by title when the server replaced it under a new entry. A finished
+  // download is still playable, so confirm before replacing it.
+  const downloadAgain = async (e: DownloadEntry) => {
+    haptics.select()
+    if (offline) {
+      showToast("You're offline. Try again when you're back online.")
+      return
+    }
+    if (e.status === 'done') {
+      const ok = await confirm({
+        title: `Download ${e.title} again?`,
+        message:
+          "This replaces the copy on your phone with the server's current one. Your place in the book is kept.",
+        confirmLabel: 'Download again',
+      })
+      if (!ok) return
+    }
+    try {
+      const result = await redownloadItem(e.itemId)
+      if (result.kind === 'not_found') {
+        showToast(
+          `Couldn't find ${e.title} on the server. Your copy is kept so you can still listen.`,
+        )
+      } else {
+        showToast(
+          result.replaced
+            ? `Found the new copy of ${e.title}. Downloading it now.`
+            : `Downloading ${e.title} again.`,
+        )
+      }
+    } catch {
+      showToast("Couldn't reach the server. Try again in a moment.")
+    }
   }
 
   return (
@@ -254,10 +297,14 @@ export default function StorageScreen() {
                     {failReason(e)}
                   </AppText>
                 </View>
-                <Pressable style={styles.retryBtn} onPress={() => retryDownload(e)} hitSlop={6}>
+                <Pressable
+                  style={styles.retryBtn}
+                  onPress={() => (isGoneFromServer(e) ? void downloadAgain(e) : retryDownload(e))}
+                  hitSlop={6}
+                >
                   <Icon name={icons.retry} size={14} color={colors.accent} />
                   <AppText variant="caption" color={colors.accent}>
-                    Retry
+                    {isGoneFromServer(e) ? 'Download again' : 'Retry'}
                   </AppText>
                 </Pressable>
                 <IconButton
@@ -290,6 +337,13 @@ export default function StorageScreen() {
                   {e.author} · {formatBytes(e.bytes)}
                 </AppText>
               </View>
+              <IconButton
+                accessibilityLabel={`Download ${e.title} again`}
+                name={icons.retry}
+                size={18}
+                color={colors.textMuted}
+                onPress={() => void downloadAgain(e)}
+              />
               <IconButton
                 accessibilityLabel="Close"
                 name={icons.close}
