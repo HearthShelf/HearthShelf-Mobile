@@ -1,12 +1,65 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { getNotifications } from '@/api/notifications'
 import { AppText, Touchable } from '@/ui/primitives'
 import { Icon, icons } from '@/ui/icons'
+import { useReducedMotion } from '@/ui/motion'
 import { useColors } from '@/ui/ThemeProvider'
 
 const POLL_MS = 30_000
+
+/** Unread bell swings once every 10-15s (random, so it never feels mechanical). */
+const RING_MIN_MS = 10_000
+const RING_JITTER_MS = 5_000
+/** First swing soon after unread appears, so it is noticed on arrival. */
+const RING_FIRST_MS = 1_500
+const RING_ANGLES = [16, -14, 10, -6, 3, 0]
+const RING_STEP_MS = 90
+
+/**
+ * Rotation (degrees) for the unread bell's periodic swing. Idle while nothing is
+ * unread, while the screen is off focus, or with Reduce Motion on.
+ */
+function useBellRing(active: boolean) {
+  const reduceMotion = useReducedMotion()
+  const angle = useSharedValue(0)
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!active || reduceMotion) return
+      let timer: ReturnType<typeof setTimeout>
+      const ring = () => {
+        angle.value = withSequence(
+          ...RING_ANGLES.map((deg) =>
+            withTiming(deg, { duration: RING_STEP_MS, easing: Easing.inOut(Easing.quad) }),
+          ),
+        )
+        timer = setTimeout(ring, RING_MIN_MS + Math.random() * RING_JITTER_MS)
+      }
+      timer = setTimeout(ring, RING_FIRST_MS)
+      return () => {
+        clearTimeout(timer)
+        cancelAnimation(angle)
+        angle.value = 0
+      }
+    }, [active, reduceMotion, angle]),
+  )
+
+  useEffect(() => {
+    if (!active) angle.value = 0
+  }, [active, angle])
+
+  return useAnimatedStyle(() => ({ transform: [{ rotate: `${angle.value}deg` }] }))
+}
 
 /**
  * Bell that opens the notifications inbox.
@@ -51,6 +104,8 @@ export function NotificationBell({
     }, []),
   )
 
+  const ringStyle = useBellRing(unread > 0)
+
   if (compact ? unread === 0 : total === 0) return null
 
   return (
@@ -64,11 +119,15 @@ export function NotificationBell({
       accessibilityLabel={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
       hitSlop={compact ? 10 : 4}
     >
-      <Icon
-        name={unread > 0 ? icons.bellActive : icons.bell}
-        size={compact ? 22 : 20}
-        color={unread > 0 ? colors.accent : colors.text}
-      />
+      {/* Only the glyph swings, pivoting near its top like a real bell; the
+          count badge stays still so it remains readable. */}
+      <Animated.View style={[styles.ring, ringStyle]}>
+        <Icon
+          name={unread > 0 ? icons.bellActive : icons.bell}
+          size={compact ? 22 : 20}
+          color={unread > 0 ? colors.accent : colors.text}
+        />
+      </Animated.View>
       {unread > 0 ? (
         <View style={[styles.badge, { backgroundColor: colors.accent }]}>
           <AppText variant="caption" color={colors.onAccent} style={styles.badgeText}>
@@ -91,6 +150,9 @@ const styles = StyleSheet.create({
   compactButton: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  ring: {
+    transformOrigin: '50% 10%',
   },
   badge: {
     position: 'absolute',
