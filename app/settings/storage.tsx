@@ -16,7 +16,6 @@ import {
   cancelDownload,
   deleteDownload,
   downloadItem,
-  redownloadItem,
   totalBytes,
   diskSpace,
   UNLIMITED_BYTES,
@@ -37,6 +36,7 @@ import { Icon } from '@/ui/icons'
 import { showToast } from '@/ui/Toast'
 import { haptics } from '@/ui/haptics'
 import { confirm } from '@/ui/confirm'
+import { promptRedownload } from '@/ui/redownloadPrompt'
 import { useIsOffline } from '@/api/useIsOffline'
 import { radius, spacing, type Palette } from '@/ui/theme'
 import { useColors } from '@/ui/ThemeProvider'
@@ -54,7 +54,7 @@ function formatBytes(bytes: number): string {
 /** The server no longer has the file this download was made from. Retrying the
  *  same copy can only fail again; it needs downloading afresh. */
 function isGoneFromServer(e: DownloadEntry): boolean {
-  return /404|not found|410/.test((e.error || '').toLowerCase())
+  return e.goneFromServer === true || /404|not found|410/.test((e.error || '').toLowerCase())
 }
 
 /** A plain-language failure reason for a failed download, with how far it got so
@@ -129,41 +129,9 @@ export default function StorageScreen() {
     void downloadItem(e.itemId, e.title, e.author)
   }
 
-  // Throw the local copy away and download the server's current one. Finds the
-  // book by title when the server replaced it under a new entry. A finished
-  // download is still playable, so confirm before replacing it.
-  const downloadAgain = async (e: DownloadEntry) => {
-    haptics.select()
-    if (offline) {
-      showToast("You're offline. Try again when you're back online.")
-      return
-    }
-    if (e.status === 'done') {
-      const ok = await confirm({
-        title: `Download ${e.title} again?`,
-        message:
-          "This replaces the copy on your phone with the server's current one. Your place in the book is kept.",
-        confirmLabel: 'Download again',
-      })
-      if (!ok) return
-    }
-    try {
-      const result = await redownloadItem(e.itemId)
-      if (result.kind === 'not_found') {
-        showToast(
-          `Couldn't find ${e.title} on the server. Your copy is kept so you can still listen.`,
-        )
-      } else {
-        showToast(
-          result.replaced
-            ? `Found the new copy of ${e.title}. Downloading it now.`
-            : `Downloading ${e.title} again.`,
-        )
-      }
-    } catch {
-      showToast("Couldn't reach the server. Try again in a moment.")
-    }
-  }
+  // Throw the local copy away and download the server's current one (shared
+  // with the cover badge and the player/book-page notice).
+  const downloadAgain = (e: DownloadEntry) => promptRedownload(e.itemId)
 
   return (
     <SettingsPanel>
@@ -334,7 +302,9 @@ export default function StorageScreen() {
                   {e.title}
                 </AppText>
                 <AppText variant="caption" color={colors.textMuted} numberOfLines={1}>
-                  {e.author} · {formatBytes(e.bytes)}
+                  {e.goneFromServer
+                    ? 'Removed from the server · still plays on this phone'
+                    : ` · ${formatBytes(e.bytes)}`}
                 </AppText>
               </View>
               <IconButton

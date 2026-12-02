@@ -96,6 +96,7 @@ import { Icon } from '@/ui/icons'
 import { DeviceKindIcon } from '@/ui/DeviceKindIcon'
 import { CoverGlow } from '@/ui/CoverGlow'
 import { CoverLightbox } from '@/ui/CoverLightbox'
+import { RemovedFromServerNotice } from '@/ui/RemovedFromServerNotice'
 import { useBackHandler, useSheetBackHandler } from '@/ui/useBackHandler'
 import { AppTabBar, TAB_BAR_HEIGHT, VNAV_WIDTH, useGoToTab, useNavMode } from '@/ui/AppTabBar'
 import { MiniPlayer } from '@/player/MiniPlayer'
@@ -1341,6 +1342,8 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
                     </View>
                   </Marquee>
                 )}
+
+                <RemovedFromServerNotice itemId={nowPlaying.itemId} />
 
                 <View style={styles.scrub}>
                   {!immersive && (

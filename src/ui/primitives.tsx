@@ -539,12 +539,13 @@ export function Cover({
   const overlay = itemId ? (
     <>
       <CoverDownloadOverlay itemId={itemId} size={coverSize} radius={r} />
-      {showDownloadBadge ? (
-        <CoverDownloadedBadge
-          itemId={itemId}
-          size={coverSize > 0 ? Math.max(14, Math.min(24, coverSize * 0.2)) : 20}
-        />
-      ) : null}
+      {/* Every cover shows "removed from the server" (it needs the listener to
+          act); the downloaded/incomplete marks stay opt-in. */}
+      <CoverDownloadedBadge
+        itemId={itemId}
+        goneOnly={!showDownloadBadge}
+        size={coverSize > 0 ? Math.max(14, Math.min(24, coverSize * 0.2)) : 20}
+      />
     </>
   ) : null
   const onLayout = itemId

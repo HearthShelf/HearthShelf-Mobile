@@ -77,6 +77,12 @@ export interface DownloadEntry {
    * needs replacing (see migrateOversizedDownloads).
    */
   layout?: 'parts'
+  /**
+   * The server no longer has this book under this id (it answered 404, or lists
+   * the entry as missing). The copy on the device still plays; covers show it so
+   * the listener can download the server's current copy (redownloadItem).
+   */
+  goneFromServer?: boolean
   error?: string
   /**
    * Where an interrupted download left off, so a retry resumes instead of
@@ -212,6 +218,19 @@ export function isDownloaded(itemId: string): boolean {
  */
 export function isDownloadIncomplete(itemId: string): boolean {
   return state.byId.get(itemId)?.status === 'failed'
+}
+
+/** The server no longer has this downloaded book (see DownloadEntry.goneFromServer). */
+export function isGoneFromServer(itemId: string): boolean {
+  return state.byId.get(itemId)?.goneFromServer === true
+}
+
+function setGoneFromServer(itemId: string, gone: boolean): void {
+  const cur = state.byId.get(itemId)
+  if (!cur || (cur.goneFromServer === true) === gone) return
+  patch(itemId, { goneFromServer: gone || undefined })
+  persist()
+  if (gone) breadcrumb('downloads', `${itemId.slice(0, 8)} is no longer on the server`)
 }
 
 /** The toast for a book that could not start offline, naming an unfinished download. */
@@ -750,6 +769,12 @@ export async function downloadItem(itemId: string, title: string, author: string
         status: 'failed',
         error: msg,
         partial: cur?.partial && resumeData ? { ...cur.partial, resumeData } : cur?.partial,
+        // Opening the play session 404s when the book itself is gone, as opposed
+        // to one of its files (download_http_404), which a fresh download fixes.
+        goneFromServer:
+          e instanceof ABSRequestError && e.status === 404 && !sessionId
+            ? true
+            : cur?.goneFromServer,
       })
       persist()
       // List it offline (with its "download incomplete" badge) right away,
@@ -1201,10 +1226,14 @@ export async function refreshDownloadMetadata(itemId: string): Promise<boolean> 
   let detail
   try {
     detail = await getItemDetail(itemId)
-  } catch {
-    // Offline or the server is unhappy: keep what we have.
+  } catch (e) {
+    // A 404 is the server saying the book is gone (often replaced by a new
+    // entry); flag it so covers can offer the new copy. Anything else is offline
+    // or the server being unhappy: keep what we have.
+    if (e instanceof ABSRequestError && e.status === 404) setGoneFromServer(itemId, true)
     return false
   }
+  setGoneFromServer(itemId, Boolean(detail.isMissing || detail.isInvalid))
 
   const meta = detail.media?.metadata
   if (!meta) return false

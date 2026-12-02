@@ -54,6 +54,7 @@ import {
 import { dismiss as dismissEntity } from '@/store/dismissals'
 import { finishDatePrompt } from '@/ui/FinishDatePrompt'
 import { choose, confirm } from '@/ui/confirm'
+import { RemovedFromServerNotice } from '@/ui/RemovedFromServerNotice'
 import { showToast } from '@/ui/Toast'
 import {
   getDownloadsState,
@@ -864,6 +865,7 @@ export default function ItemDetailScreen() {
             </AppText>
           </View>
         )}
+        <RemovedFromServerNotice itemId={id} />
         {duplicateGroup && (canCleanDuplicate || editAccess.remove) && !offline && (
           <DuplicateNotice
             canClean={canCleanDuplicate}
