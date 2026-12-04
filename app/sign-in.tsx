@@ -33,6 +33,7 @@ import { APP_SCHEME, APPLE_ENABLED, WEBAPP_URL } from '@/lib/config'
 import { authClient } from '@/auth/client'
 import { signInWithAppleNatively, signInWithGoogleNatively, type NativeResult } from '@/auth/native'
 import { signInWithPasskey } from '@/auth/passkeys'
+import { beginSignIn } from '@/auth/passkeyOffer'
 import { PhoneSignInPanel } from '@/auth/PhoneSignInPanel'
 import { IS_TV } from '@/lib/tv'
 import { classifyFetchError } from '@/api/connectionError'
@@ -218,8 +219,9 @@ export default function SignInScreen() {
    * Browser-tab OAuth: opens a tab, runs the redirect, deep-links back. The
    * only path for Discord, and the fallback for Google / Apple.
    */
-  const browserSocial = (provider: 'google' | 'apple' | 'discord', label: string) => () =>
-    run(
+  const browserSocial = (provider: 'google' | 'apple' | 'discord', label: string) => () => {
+    beginSignIn(provider)
+    return run(
       label,
       () =>
         // An ABSOLUTE deep link, not a route path. This is the address the OS
@@ -231,6 +233,7 @@ export default function SignInScreen() {
       // race it and land us on a screen we are not signed in to yet.
       () => {},
     )
+  }
 
   /**
    * Google / Apple, preferring the OS account picker.
@@ -242,6 +245,7 @@ export default function SignInScreen() {
    */
   const nativeSocial = (provider: 'google' | 'apple', label: string) => async () => {
     if (busy) return
+    beginSignIn(provider)
     setBusy(true)
     setError(null)
     let outcome: NativeResult
@@ -276,6 +280,7 @@ export default function SignInScreen() {
    * not as a failure.
    */
   function onPasskey() {
+    beginSignIn('passkey')
     return run('Passkey sign-in', async () => {
       // The native credential sheet, NOT authClient.signIn.passkey() - that
       // path runs Better Auth's browser client, which calls an API React Native
@@ -329,6 +334,7 @@ export default function SignInScreen() {
   }
 
   function onVerifyCode() {
+    beginSignIn('email-code')
     return run('That code', () =>
       authClient.signIn.emailOtp({ email: email.trim(), otp: code.trim() }),
     )
@@ -404,7 +410,10 @@ export default function SignInScreen() {
             {step === 'phone' ? (
               <PhoneSignInPanel
                 ink={INK}
-                onSignedIn={done}
+                onSignedIn={() => {
+                  beginSignIn('phone')
+                  done()
+                }}
                 onBack={() => {
                   setStep('providers')
                   setError(null)

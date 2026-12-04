@@ -17,10 +17,10 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native'
-import * as Device from 'expo-device'
 import { useRouter } from 'expo-router'
 import { authClient } from '@/auth/client'
 import { passkeysSupported, registerPasskey } from '@/auth/passkeys'
+import { markPasskeySavedHere, passkeyNameForThisPhone } from '@/auth/passkeyOffer'
 import { AUTH_FETCH, authErrorText, reachAuth } from '@/auth/net'
 import { useAuth } from '@/auth/useAuth'
 import { AppText } from '@/ui/primitives'
@@ -209,8 +209,10 @@ export default function SecurityScreen() {
     try {
       // Named after the device so two passkeys are tellable apart in the list;
       // the phone knows what it is, so there is nothing to ask.
-      const outcome = await registerPasskey(Device.deviceName || 'This phone')
+      const outcome = await registerPasskey(passkeyNameForThisPhone())
       if (outcome.status === 'ok') {
+        // So the after-sign-in offer never asks for one this phone already has.
+        if (user?.id) void markPasskeySavedHere(user.id)
         showToast('Passkey added')
         await refresh(loadPasskeys)
         return

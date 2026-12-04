@@ -20,6 +20,7 @@ import { PopToast } from '@/social/PopToast'
 import { ToastHost } from '@/ui/Toast'
 import { MoreMenuHost } from '@/ui/MoreMenu'
 import { GoalCelebrationHost } from '@/ui/GoalCelebration'
+import { PasskeyOfferHost } from '@/auth/PasskeyOfferHost'
 import { FinishDateHost } from '@/ui/FinishDatePrompt'
 import { checkGoalCelebration } from '@/lib/goalCelebration'
 import { SplashScreen as HearthSplash, ForcedSplashHost, type SplashPhase } from '@/ui/SplashScreen'
@@ -624,6 +625,10 @@ export default Sentry.wrap(function RootLayout() {
                 {/* Full-screen reading-goal celebration, fired on the first app
                     open after the yearly goal is reached. */}
                 <GoalCelebrationHost />
+                {/* "Sign in faster next time": offers to save a passkey on
+                    this phone once, right after a sign-in that used something
+                    else. See src/auth/passkeyOffer.ts for when. */}
+                <PasskeyOfferHost />
               </AuthGate>
             </ErrorBoundary>
             {/* Persistent audio engine - mounted once, never unmounted.
