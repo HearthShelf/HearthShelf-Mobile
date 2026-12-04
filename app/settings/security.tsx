@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native'
 import * as Device from 'expo-device'
+import { useRouter } from 'expo-router'
 import { authClient } from '@/auth/client'
 import { passkeysSupported, registerPasskey } from '@/auth/passkeys'
 import { AUTH_FETCH, authErrorText, reachAuth } from '@/auth/net'
@@ -67,6 +68,7 @@ function fmtDay(d: string | Date | null | undefined): string {
 
 export default function SecurityScreen() {
   const { user } = useAuth()
+  const router = useRouter()
   const colors = useColors()
   const styles = useMemo(() => makeStyles(colors), [colors])
 
@@ -412,6 +414,17 @@ export default function SecurityScreen() {
           />
         </SettingsGroup>
       ) : null}
+
+      <SettingsLabel>Other devices</SettingsLabel>
+      <SettingsGroup>
+        <SettingsRow
+          icon="qr-code-scanner"
+          title="Sign in another device"
+          desc="Scan the code on a TV, car or computer to sign it in to this account"
+          onPress={() => router.push('/link?scan=1')}
+          last
+        />
+      </SettingsGroup>
 
       <SettingsLabel>Sign-in methods</SettingsLabel>
       <SettingsGroup>

@@ -245,7 +245,12 @@ module.exports = {
       {
         action: 'VIEW',
         autoVerify: true,
-        data: [{ scheme: 'https', host: 'app.hearthshelf.com', pathPrefix: '/invite' }],
+        data: [
+          { scheme: 'https', host: 'app.hearthshelf.com', pathPrefix: '/invite' },
+          // A TV or browser's "sign in with your phone" QR code points here, so
+          // scanning it with the system camera opens the approve screen in-app.
+          { scheme: 'https', host: 'app.hearthshelf.com', pathPrefix: '/link' },
+        ],
         category: ['BROWSABLE', 'DEFAULT'],
       },
     ],
@@ -446,7 +451,21 @@ module.exports = {
         },
       },
     ],
+    [
+      // The "Sign in another device" QR scanner. Photos only; no video, so no
+      // microphone permission. The iOS string states the one narrow reason.
+      'expo-camera',
+      {
+        cameraPermission:
+          'HearthShelf uses the camera only to scan a sign-in code shown on another screen.',
+        microphonePermission: false,
+        recordAudioAndroid: false,
+        barcodeScannerEnabled: true,
+      },
+    ],
     './plugins/hearthshelf-auto/index.js',
+    // Android TV / Google TV: leanback launcher, banner, landscape on TV.
+    './plugins/hearthshelf-tv/index.js',
     './plugins/hearthshelf-carplay/index.js',
     './plugins/standalone-js/index.js',
     './plugins/hearthshelf-signing/index.js',

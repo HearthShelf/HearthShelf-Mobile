@@ -5,6 +5,8 @@
  *   - passkey  - the one we want people using; no password, no code, no mail
  *   - social   - Google / Apple / Discord, carried over from the old provider
  *   - email    - a magic link, or a 6-digit code if the link is awkward to tap
+ *   - phone    - a QR code that a signed-in phone scans and approves. The
+ *                default on a TV, where typing is miserable
  *   - 2FA      - a TOTP step when the account has it switched on
  *
  * Magic link and email codes both depend on mail delivery, so they fail
@@ -31,6 +33,8 @@ import { APP_SCHEME, APPLE_ENABLED, WEBAPP_URL } from '@/lib/config'
 import { authClient } from '@/auth/client'
 import { signInWithAppleNatively, signInWithGoogleNatively, type NativeResult } from '@/auth/native'
 import { signInWithPasskey } from '@/auth/passkeys'
+import { PhoneSignInPanel } from '@/auth/PhoneSignInPanel'
+import { IS_TV } from '@/lib/tv'
 import { classifyFetchError } from '@/api/connectionError'
 import { fonts } from '@/ui/theme'
 import { useBackHandler } from '@/ui/useBackHandler'
@@ -130,13 +134,13 @@ function DiscordLogo() {
  * upper third, a bottom scrim for legibility. The screen stays dark by design.
  */
 /** Which sub-step the screen is showing. 'providers' is the root. */
-type Step = 'providers' | 'email' | 'magic-sent' | 'otp' | 'two-factor'
+type Step = 'providers' | 'email' | 'magic-sent' | 'otp' | 'two-factor' | 'phone'
 
 export default function SignInScreen() {
   const router = useRouter()
   const { reason } = useLocalSearchParams<{ reason?: string }>()
 
-  const [step, setStep] = useState<Step>('providers')
+  const [step, setStep] = useState<Step>(IS_TV ? 'phone' : 'providers')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -157,8 +161,10 @@ export default function SignInScreen() {
   // provider list a second press exits the app.
   useBackHandler(
     useCallback(() => {
-      if (step !== 'providers') {
-        setStep(step === 'otp' || step === 'magic-sent' ? 'email' : 'providers')
+      // A TV starts on the phone code, so that is where back unwinds to there.
+      const root: Step = IS_TV ? 'phone' : 'providers'
+      if (step !== root) {
+        setStep(step === 'otp' || step === 'magic-sent' ? 'email' : root)
         setCode('')
         setError(null)
         return true
@@ -386,8 +392,26 @@ export default function SignInScreen() {
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
-          <View style={styles.authBlock}>
-            {step === 'two-factor' ? (
+          <View
+            style={[
+              styles.authBlock,
+              // A TV is a wide landscape screen; full-width buttons there read as
+              // a stretched phone layout. Keep the column phone-sized, and give the
+              // QR code + instructions row room to sit side by side.
+              IS_TV && (step === 'phone' ? styles.authBlockTvWide : styles.authBlockTv),
+            ]}
+          >
+            {step === 'phone' ? (
+              <PhoneSignInPanel
+                ink={INK}
+                onSignedIn={done}
+                onBack={() => {
+                  setStep('providers')
+                  setError(null)
+                }}
+                backLabel={IS_TV ? 'Other ways to sign in' : 'Back to all sign-in options'}
+              />
+            ) : step === 'two-factor' ? (
               <View style={styles.formCard}>
                 <Text style={styles.stepTitle}>Two-factor code</Text>
                 <Text style={styles.stepHint}>
@@ -566,6 +590,22 @@ export default function SignInScreen() {
                   <Text style={styles.emailButtonText}>Use email instead</Text>
                 </TouchableOpacity>
 
+                <TouchableOpacity
+                  style={styles.emailButton}
+                  onPress={() => {
+                    setStep('phone')
+                    setError(null)
+                  }}
+                  disabled={busy}
+                  activeOpacity={0.6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sign in with your phone"
+                  accessibilityHint="Shows a code to scan with a phone that is already signed in"
+                >
+                  <MaterialIcons name="qr-code-2" size={18} color={INK.muted} />
+                  <Text style={styles.emailButtonText}>Sign in with another phone</Text>
+                </TouchableOpacity>
+
                 {errorBanner}
               </View>
             )}
@@ -629,6 +669,8 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   scroll: { flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 30, paddingBottom: 40 },
   authBlock: {},
+  authBlockTv: { width: '100%', maxWidth: 460, alignSelf: 'center' },
+  authBlockTvWide: { width: '100%', maxWidth: 900, alignSelf: 'center' },
   brand: { fontSize: 36, textAlign: 'center', fontFamily: fonts.brand },
   brandHearth: { color: INK.hearth, fontFamily: fonts.brand },
   brandShelf: { color: INK.shelf, fontFamily: fonts.brand, fontWeight: '700' },
