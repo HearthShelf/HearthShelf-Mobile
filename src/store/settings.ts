@@ -175,6 +175,8 @@ export interface SettingsState {
 
   // Search (account). When on, Search also looks up titles you don't own via the
   // Audible catalog and shows them in a "Not in your library" section.
+  // Following screen: leave out followed books with no release date yet.
+  upcomingHideUndated: boolean
   searchExternalSources: boolean
   // Per-provider toggles for the search-link icons on a book's detail page.
   externalLinkGoodreads: boolean
@@ -325,6 +327,7 @@ let state: SettingsState = {
   yearlyBookGoal: 0,
 
   searchExternalSources: true,
+  upcomingHideUndated: false,
   externalLinkGoodreads: true,
   externalLinkAudible: true,
   externalLinkHardcover: true,

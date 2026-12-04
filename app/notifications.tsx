@@ -12,7 +12,16 @@ import {
 } from '@/api/notifications'
 import { releaseNotificationRoute } from '@/notifications/releaseRoute'
 import { RatingPromptActions } from '@/notifications/RatingPromptActions'
-import { RATING_NOTIFICATION_KIND, ratingSavedMessage } from '@hearthshelf/core'
+import {
+  RATING_NOTIFICATION_KIND,
+  SERIES_SUGGEST_NOTIFICATION_KIND,
+  asSeriesSuggestion,
+  ratingSavedMessage,
+  seriesSuggestionFollow,
+  type HSSeriesSuggestion,
+} from '@hearthshelf/core'
+import { dismissSeriesSuggestion } from '@/api/seriesSuggestions'
+import { subscribe } from '@/player/subscriptions'
 import { skipRatingPrompt } from '@/api/ratings'
 import { QUEUED_MESSAGE, saveRating } from '@/player/pendingActions'
 import { getSettingsState, setSetting } from '@/store/settings'
@@ -184,6 +193,44 @@ export default function NotificationsScreen() {
     return true
   }
 
+  // Series suggestion answers. Yes follows the series (offline it is saved on
+  // the phone and sent later, like any follow); No records the decline so the
+  // series is never suggested again. Both clear the row on the server.
+  const removeRow = (notification: HSNotification) => {
+    setNotifications((current) => (current ?? []).filter((n) => n.id !== notification.id))
+    if (!notification.readAt) setUnread((n) => Math.max(0, n - 1))
+  }
+
+  const followSuggestion = async (notification: HSNotification, s: HSSeriesSuggestion) => {
+    if (busyId) return
+    setBusyId(notification.id)
+    try {
+      const outcome = await subscribe(seriesSuggestionFollow(s))
+      if (outcome === 'queued') {
+        show(QUEUED_MESSAGE)
+      } else {
+        show(`Following ${s.seriesTitle}`)
+        removeRow(notification)
+      }
+    } catch {
+      show("Couldn't follow that series")
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const declineSuggestion = async (notification: HSNotification, s: HSSeriesSuggestion) => {
+    if (busyId) return
+    setBusyId(notification.id)
+    const ok = await dismissSeriesSuggestion(s.absSeriesId)
+    setBusyId(null)
+    if (!ok) {
+      show(isOfflineMode() ? OFFLINE_MESSAGE : "Couldn't save that")
+      return
+    }
+    removeRow(notification)
+  }
+
   // "Don't ask again": silence the whole category, then clear this row. Writing
   // the same notifyPrefs key the Notifications settings panel writes, so the
   // toggle there reflects it and it syncs across devices.
@@ -275,6 +322,10 @@ export default function NotificationsScreen() {
             // A rating prompt is answered in place, so tapping the row must not
             // navigate away mid-answer - it only marks the row read.
             const isRating = notification.kind === RATING_NOTIFICATION_KIND
+            const suggestion =
+              notification.kind === SERIES_SUGGEST_NOTIFICATION_KIND
+                ? asSeriesSuggestion(notification.data)
+                : null
             return (
               <Touchable
                 key={notification.id}
@@ -282,6 +333,11 @@ export default function NotificationsScreen() {
                 onPress={() => {
                   if (isRating) {
                     if (!notification.readAt) void markNotificationRead(notification.id)
+                    return
+                  }
+                  if (suggestion) {
+                    if (!notification.readAt) void markNotificationRead(notification.id)
+                    router.push(`/series/${encodeURIComponent(suggestion.absSeriesId)}`)
                     return
                   }
                   void open(notification)
@@ -294,18 +350,21 @@ export default function NotificationsScreen() {
                     name={
                       notification.kind === RATING_NOTIFICATION_KIND
                         ? icons.star
-                        : notification.kind === 'club_invite' ||
-                            notification.kind === 'club_advance'
-                          ? icons.people
-                          : notification.kind === 'release'
-                            ? icons.newRelease
-                            : notification.kind === 'mention'
-                              ? icons.mention
-                              : notification.kind === 'reaction'
-                                ? icons.thumbUp
-                                : notification.kind === 'reply' || notification.kind === 'lateNote'
-                                  ? icons.chat
-                                  : icons.bell
+                        : suggestion
+                          ? icons.library
+                          : notification.kind === 'club_invite' ||
+                              notification.kind === 'club_advance'
+                            ? icons.people
+                            : notification.kind === 'release'
+                              ? icons.newRelease
+                              : notification.kind === 'mention'
+                                ? icons.mention
+                                : notification.kind === 'reaction'
+                                  ? icons.thumbUp
+                                  : notification.kind === 'reply' ||
+                                      notification.kind === 'lateNote'
+                                    ? icons.chat
+                                    : icons.bell
                     }
                     size={21}
                     color={colors.accent}
@@ -340,6 +399,29 @@ export default function NotificationsScreen() {
                       }}
                       onStopAsking={() => void stopAskingForRatings(notification)}
                     />
+                  ) : suggestion ? (
+                    <View style={styles.actions}>
+                      <Touchable
+                        style={styles.accept}
+                        disabled={busyId !== null}
+                        onPress={() => void followSuggestion(notification, suggestion)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Follow ${suggestion.seriesTitle}`}
+                      >
+                        <AppText variant="label" color={colors.onAccent}>
+                          Yes, follow
+                        </AppText>
+                      </Touchable>
+                      <Touchable
+                        style={styles.decline}
+                        disabled={busyId !== null}
+                        onPress={() => void declineSuggestion(notification, suggestion)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Don't suggest ${suggestion.seriesTitle} again`}
+                      >
+                        <AppText variant="label">No thanks</AppText>
+                      </Touchable>
+                    </View>
                   ) : pending ? (
                     <View style={styles.actions}>
                       <Touchable
@@ -378,7 +460,12 @@ export default function NotificationsScreen() {
                     ambiguous about which action it means. */}
                 <Touchable
                   style={styles.dismiss}
-                  onPress={() => void dismiss(notification)}
+                  // Closing a suggestion is a "no": it should not come back.
+                  onPress={() =>
+                    void (suggestion
+                      ? declineSuggestion(notification, suggestion)
+                      : dismiss(notification))
+                  }
                   accessibilityRole="button"
                   accessibilityLabel={`Dismiss ${notification.title}`}
                   hitSlop={8}

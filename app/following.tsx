@@ -20,6 +20,9 @@ import {
   isUpcoming,
   nextSeriesBook,
   releaseMs,
+  seriesSuggestReason,
+  seriesSuggestionFollow,
+  type HSSeriesSuggestion,
   type HSAudibleSeriesBook,
   type HSAudibleSeriesResponse,
   type HSSubscription,
@@ -27,10 +30,13 @@ import {
 import { LinearGradient } from 'expo-linear-gradient'
 import { useSeriesRosters } from '@/player/seriesRosters'
 import { getDismissalsState, subscribeDismissals } from '@/store/dismissals'
+import { getSettingsState, setSetting, subscribeSettings } from '@/store/settings'
+import { dismissSeriesSuggestion, getSeriesSuggestions } from '@/api/seriesSuggestions'
 import {
   getSubscriptionsState,
   subscribeSubscriptions,
   refreshSubscriptions,
+  subscribe,
   unsubscribe,
 } from '@/player/subscriptions'
 import { AppText, Cover, Loading, Screen, Touchable, icons, IconButton } from '@/ui/primitives'
@@ -60,7 +66,7 @@ function releaseDateLabel(item: {
   })
 }
 
-type FollowingSectionKind = 'upcoming' | 'arrived' | 'series'
+type FollowingSectionKind = 'upcoming' | 'arrived' | 'series' | 'recommend'
 
 type Dated = { publicationDatetime?: string; releaseDate?: string }
 
@@ -91,6 +97,7 @@ type FollowingRow =
   | { type: 'upcoming'; release: UpcomingRelease }
   | { type: 'arrived'; sub: HSSubscription }
   | { type: 'series'; resolved: ResolvedSeries }
+  | { type: 'recommend'; suggestion: HSSeriesSuggestion }
 
 interface FollowingSection {
   title: string
@@ -400,6 +407,95 @@ function SeriesFollowCard({ resolved }: { resolved: ResolvedSeries }) {
   )
 }
 
+// A series the reader keeps finishing but does not follow. Follow adds it to
+// what they follow; the X says no, and it is never suggested again - here or in
+// the notifications.
+function SuggestionCard({
+  suggestion,
+  onAnswered,
+}: {
+  suggestion: HSSeriesSuggestion
+  onAnswered: (absSeriesId: string) => void
+}) {
+  const router = useRouter()
+  const colors = useColors()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const [busy, setBusy] = useState(false)
+
+  const onFollow = async () => {
+    if (busy) return
+    setBusy(true)
+    haptics.select()
+    try {
+      const outcome = await subscribe(seriesSuggestionFollow(suggestion))
+      showToast(outcome === 'queued' ? QUEUED_MESSAGE : `Following ${suggestion.seriesTitle}`)
+      onAnswered(suggestion.absSeriesId)
+    } catch {
+      showToast('Could not follow that series')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onDecline = async () => {
+    if (busy) return
+    setBusy(true)
+    const ok = await dismissSeriesSuggestion(suggestion.absSeriesId)
+    setBusy(false)
+    if (ok) onAnswered(suggestion.absSeriesId)
+    else showToast("Couldn't save that. Try again when you're online.")
+  }
+
+  return (
+    <Touchable
+      style={styles.seriesCard}
+      onPress={() => router.push(`/series/${encodeURIComponent(suggestion.absSeriesId)}`)}
+      accessibilityRole="button"
+      accessibilityLabel={`${suggestion.seriesTitle}. ${seriesSuggestReason(suggestion)}`}
+    >
+      <Cover
+        uri={suggestion.coverArtUrl}
+        width={52}
+        aspectRatio={2 / 3}
+        radius={6}
+        fallback={{
+          hue: coverHue(suggestion.seriesAsin),
+          initial: suggestion.seriesTitle.charAt(0).toUpperCase(),
+        }}
+      />
+      <View style={styles.seriesCopy}>
+        <AppText variant="label" numberOfLines={1}>
+          {suggestion.seriesTitle}
+        </AppText>
+        <AppText variant="caption" color={colors.textMuted} numberOfLines={1}>
+          {seriesSuggestReason(suggestion)}
+        </AppText>
+        <Touchable
+          onPress={() => void onFollow()}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={`Follow ${suggestion.seriesTitle}`}
+          style={styles.suggestFollow}
+        >
+          <Icon name={icons.bell} size={15} color={colors.onAccent} />
+          <AppText variant="caption" color={colors.onAccent} style={{ fontWeight: '700' }}>
+            Follow
+          </AppText>
+        </Touchable>
+      </View>
+      <Touchable
+        onPress={() => void onDecline()}
+        disabled={busy}
+        accessibilityRole="button"
+        accessibilityLabel={`Don't suggest ${suggestion.seriesTitle} again`}
+        style={styles.unfollowButton}
+      >
+        <Icon name={icons.close} size={19} color={colors.textMuted} />
+      </Touchable>
+    </Touchable>
+  )
+}
+
 function FollowingSectionHeader({ section }: { section: FollowingSection }) {
   const colors = useColors()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -408,7 +504,9 @@ function FollowingSectionHeader({ section }: { section: FollowingSection }) {
       ? icons.newRelease
       : section.kind === 'arrived'
         ? icons.checkCircle
-        : icons.collections
+        : section.kind === 'recommend'
+          ? icons.sparkle
+          : icons.collections
 
   return (
     <View style={styles.sectionHead}>
@@ -439,6 +537,24 @@ export default function FollowingScreen() {
     if (!offline) void refreshSubscriptions()
   }, [offline])
 
+  // Series suggestions. Re-read when the follow list changes, since following a
+  // series elsewhere (the series page, the notifications) removes its suggestion.
+  const [suggestions, setSuggestions] = useState<HSSeriesSuggestion[]>([])
+  useEffect(() => {
+    if (offline) return
+    let live = true
+    void getSeriesSuggestions().then((list) => {
+      if (live) setSuggestions(list)
+    })
+    return () => {
+      live = false
+    }
+  }, [offline, subscriptions])
+  const dropSuggestion = (absSeriesId: string) =>
+    setSuggestions((list) => list.filter((s) => s.absSeriesId !== absSeriesId))
+
+  const hideUndated = useSyncExternalStore(subscribeSettings, getSettingsState).upcomingHideUndated
+
   // Ignored books (an ebook-only side story, a print edition) never surface as
   // something you're waiting on.
   const ignoredAsins = useSyncExternalStore(subscribeDismissals, getDismissalsState).rosterAsins
@@ -451,7 +567,7 @@ export default function FollowingScreen() {
   )
   const seriesRosters = useSeriesRosters(seriesSubs)
 
-  const { hero, sections } = useMemo(() => {
+  const { hero, sections, undatedCount } = useMemo(() => {
     const books = subscriptions.filter((s) => s.kind === 'book' && !isIgnored(s.asin))
     const resolvedSeries: ResolvedSeries[] = seriesSubs.map((sub) => {
       const roster = seriesRosters[sub.id]
@@ -530,7 +646,11 @@ export default function FollowingScreen() {
     // A countdown hero needs a real date. Undated follows still remain visible
     // in Also coming rather than claiming the star position with no countdown.
     const next = releases.find((release) => releaseMs(release.dates) !== null) ?? null
-    const rest = releases.filter((release) => release !== next)
+    const undated = releases.filter((release) => releaseMs(release.dates) === null).length
+    // "Hide items with no date" drops the Date TBD rows; the hero is always dated.
+    const rest = releases.filter(
+      (release) => release !== next && !(hideUndated && releaseMs(release.dates) === null),
+    )
     const arrived = books
       .filter((sub) => sub.available)
       .sort((a, b) => (releaseMs(a) ?? Infinity) - (releaseMs(b) ?? Infinity))
@@ -550,9 +670,18 @@ export default function FollowingScreen() {
         kind: 'series',
         data: resolvedSeries.map((resolved) => ({ type: 'series', resolved })),
       },
+      {
+        title: 'Recommendations',
+        kind: 'recommend',
+        data: suggestions.map((suggestion) => ({ type: 'recommend', suggestion })),
+      },
     ]
-    return { hero: next, sections: out.filter((section) => section.data.length > 0) }
-  }, [seriesRosters, seriesSubs, subscriptions])
+    return {
+      hero: next,
+      sections: out.filter((section) => section.data.length > 0),
+      undatedCount: undated,
+    }
+  }, [seriesRosters, seriesSubs, subscriptions, suggestions, hideUndated])
 
   const goToTab = useGoToTab()
   // Lights up its own bar icon when pinned there, otherwise More.
@@ -621,6 +750,28 @@ export default function FollowingScreen() {
             Books and series you are waiting on
           </AppText>
         </View>
+        {undatedCount > 0 || hideUndated ? (
+          <Touchable
+            onPress={() => setSetting('upcomingHideUndated', !hideUndated)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: hideUndated }}
+            accessibilityLabel="Hide items with no date"
+            style={[styles.undatedToggle, hideUndated && styles.undatedToggleOn]}
+          >
+            <Icon
+              name={hideUndated ? icons.hidden : icons.visible}
+              size={16}
+              color={hideUndated ? colors.onAccent : colors.textMuted}
+            />
+            <AppText
+              variant="caption"
+              color={hideUndated ? colors.onAccent : colors.textMuted}
+              style={{ fontWeight: '700' }}
+            >
+              No date
+            </AppText>
+          </Touchable>
+        ) : null}
       </View>
 
       {subscriptions.length === 0 && failed ? (
@@ -632,7 +783,7 @@ export default function FollowingScreen() {
           cta="Try again"
           onCta={() => void refreshSubscriptions()}
         />
-      ) : subscriptions.length === 0 ? (
+      ) : subscriptions.length === 0 && suggestions.length === 0 ? (
         <View style={styles.empty}>
           <AppText variant="title">Nothing followed yet</AppText>
           <AppText variant="meta" color={colors.textMuted} style={{ textAlign: 'center' }}>
@@ -648,7 +799,9 @@ export default function FollowingScreen() {
               ? row.release.key
               : row.type === 'arrived'
                 ? row.sub.id
-                : row.resolved.sub.id
+                : row.type === 'recommend'
+                  ? `rec:${row.suggestion.absSeriesId}`
+                  : row.resolved.sub.id
           }
           ListHeaderComponent={
             hero ? <NextReleaseHero release={hero} onPress={() => openRelease(hero)} /> : null
@@ -663,6 +816,9 @@ export default function FollowingScreen() {
           renderSectionHeader={({ section }) => <FollowingSectionHeader section={section} />}
           renderItem={({ item }) => {
             if (item.type === 'series') return <SeriesFollowCard resolved={item.resolved} />
+            if (item.type === 'recommend') {
+              return <SuggestionCard suggestion={item.suggestion} onAnswered={dropSuggestion} />
+            }
             if (item.type === 'arrived') {
               return (
                 <BookReleaseCard
@@ -913,6 +1069,29 @@ function makeStyles(colors: Palette) {
       alignItems: 'center',
       gap: spacing.xs,
       marginTop: spacing.xs,
+    },
+    suggestFollow: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      minHeight: 36,
+      marginTop: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: colors.accent,
+    },
+    undatedToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      minHeight: 36,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: colors.fill,
+    },
+    undatedToggleOn: {
+      backgroundColor: colors.accent,
     },
     unfollowButton: {
       width: 48,

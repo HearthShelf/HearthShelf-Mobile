@@ -257,6 +257,11 @@ export default function NotificationsPanel() {
           icon: icons.star,
           title: 'Rate a finished book',
           desc: 'Ask how it was when you finish a book.',
+        })}
+        {typeRow('seriesSuggest', {
+          icon: icons.library,
+          title: 'Series suggestions',
+          desc: 'Offer to follow a series after you finish three of its books.',
           last: true,
         })}
       </SettingsGroup>
