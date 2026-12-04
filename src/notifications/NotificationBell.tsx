@@ -129,8 +129,18 @@ export function NotificationBell({
         />
       </Animated.View>
       {unread > 0 ? (
-        <View style={[styles.badge, { backgroundColor: colors.accent }]}>
-          <AppText variant="caption" color={colors.onAccent} style={styles.badgeText}>
+        <View
+          style={[
+            styles.badge,
+            compact && [styles.compactBadge, { borderColor: colors.scaffold }],
+            { backgroundColor: colors.accent },
+          ]}
+        >
+          <AppText
+            variant="caption"
+            color={colors.onAccent}
+            style={[styles.badgeText, compact && styles.compactBadgeText]}
+          >
             {unread > 99 ? '99+' : unread}
           </AppText>
         </View>
@@ -150,6 +160,9 @@ const styles = StyleSheet.create({
   compactButton: {
     alignItems: 'center',
     justifyContent: 'center',
+    // Room for the badge that hangs off the glyph's corner, so it does not
+    // crowd the next header icon.
+    marginRight: 6,
   },
   ring: {
     transformOrigin: '50% 10%',
@@ -164,6 +177,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // The compact glyph is only 22px, so the full-size badge tucked into its
+  // corner covered half the bell. This one is smaller, sits off the corner, and
+  // is outlined in the screen colour so the bell and the count read as two
+  // shapes.
+  compactBadge: {
+    top: -7,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    borderWidth: 1.5,
+  },
+  compactBadgeText: {
+    fontSize: 8.5,
+    lineHeight: 11,
   },
   badgeText: {
     fontSize: 9,
