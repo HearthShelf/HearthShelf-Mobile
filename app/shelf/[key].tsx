@@ -21,6 +21,7 @@ import {
 import { AppTabBar, tabFromParam, useGoToTab } from '@/ui/AppTabBar'
 import { Toast, useToast } from '@/ui/Toast'
 import { haptics } from '@/ui/haptics'
+import { ShareBookSheet, type ShareBookHandle } from '@/ui/ShareBookSheet'
 import { spacing } from '@/ui/theme'
 import { useContentInset } from '@/ui/useContentInset'
 import { useColors } from '@/ui/ThemeProvider'
@@ -42,6 +43,7 @@ export default function ShelfScreen() {
   const { message: toast, show: showToast } = useToast()
   const actionsRef = useRef<BookActionsHandle>(null)
 
+  const shareRef = useRef<ShareBookHandle>(null)
   const goToTab = useGoToTab()
 
   const openActions = useCallback(
@@ -121,7 +123,12 @@ export default function ShelfScreen() {
         />
       )}
 
-      <BookActionsSheet ref={actionsRef} onToast={showToast} />
+      <BookActionsSheet
+        ref={actionsRef}
+        onToast={showToast}
+        onShare={(book) => shareRef.current?.present(book)}
+      />
+      <ShareBookSheet ref={shareRef} onError={showToast} />
       <Toast message={toast} />
     </Screen>
   )

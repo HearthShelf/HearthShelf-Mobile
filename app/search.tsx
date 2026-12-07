@@ -55,6 +55,7 @@ import { useSheetBackHandler } from '@/ui/useBackHandler'
 import { AppTabBar, tabFromParam, useGoToTab } from '@/ui/AppTabBar'
 import { Icon } from '@/ui/icons'
 import { haptics } from '@/ui/haptics'
+import { ShareBookSheet, type ShareBookHandle } from '@/ui/ShareBookSheet'
 import { showToast } from '@/ui/Toast'
 import { radius, spacing, type Palette } from '@/ui/theme'
 import { useContentInset } from '@/ui/useContentInset'
@@ -117,6 +118,7 @@ export default function SearchScreen() {
   const notOwnedRef = useRef<BottomSheetModal>(null)
   const gearRef = useRef<SheetRef>(null)
   const actionsRef = useRef<BookActionsHandle>(null)
+  const shareRef = useRef<ShareBookHandle>(null)
   const inputRef = useRef<TextInput>(null)
   const [selected, setSelected] = useState<HSAudibleSearchResult | null>(null)
 
@@ -713,7 +715,8 @@ export default function SearchScreen() {
         rmabEnabled={rmabEnabled}
         onDismiss={() => setSelected(null)}
       />
-      <BookActionsSheet ref={actionsRef} />
+      <BookActionsSheet ref={actionsRef} onShare={(book) => shareRef.current?.present(book)} />
+      <ShareBookSheet ref={shareRef} onError={showToast} />
     </Screen>
   )
 }

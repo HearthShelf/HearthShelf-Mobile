@@ -25,7 +25,8 @@ import { useRouter } from 'expo-router'
 import type { ABSLibraryItem } from '@hearthshelf/core'
 import { coverHue } from '@hearthshelf/core'
 import { coverUrl, itemAuthor, itemTitle } from '@/api/abs'
-import { markItemsFinished } from '@/store/progress'
+import { markItemsFinished, progressFor } from '@/store/progress'
+import type { ShareBookTarget } from '@/ui/ShareBookSheet'
 import { playItemById } from '@/player/playback'
 import { addToQueue, getQueueState, queueEntryFor, setManual } from '@/player/queue'
 import {
@@ -82,8 +83,13 @@ export const BookActionsSheet = forwardRef<
      *  and re-pull the queue. `label` is a short confirmation ("Hid ..."). */
     onDismissed?: (label: string) => void
     onToast?: (message: string) => void
+    /** Asks the opener to raise its ShareBookSheet for this book. The share
+     *  sheet is NOT nested here: it is one instance per screen (like this one),
+     *  and presenting a sheet from inside a dismissing sheet is the layering
+     *  problem `stackBehavior` exists for - the opener already owns that. */
+    onShare?: (book: ShareBookTarget) => void
   }
->(function BookActionsSheet({ onMarkedFinished, onDismissed, onToast }, ref) {
+>(function BookActionsSheet({ onMarkedFinished, onDismissed, onToast, onShare }, ref) {
   const colors = useColors()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const router = useRouter()
@@ -231,9 +237,24 @@ export const BookActionsSheet = forwardRef<
   const shareBook = () => {
     if (!item) return
     close()
-    void import('react-native').then(({ Share }) =>
-      Share.share({ message: `${itemTitle(item)} by ${itemAuthor(item) || 'Unknown author'}` }),
-    )
+    // Hands off to the share sheet, which mints a real link. This used to fire
+    // the OS sheet with a bare "<title> by <author>" string - a recommendation
+    // the recipient had no way to act on.
+    //
+    // No chapters here: this sheet is opened from a list row, whose item shape
+    // carries none. The position still works (it is seconds); the share sheet
+    // simply shows no chapter name beside it.
+    onShare?.({
+      title: itemTitle(item),
+      author: itemAuthor(item) || null,
+      narrator: item.media?.metadata?.narratorName ?? null,
+      asin: item.media?.metadata?.asin ?? null,
+      // Not the local cover: it points at the self-hosted server, which the
+      // recipient cannot reach.
+      coverUrl: null,
+      duration: item.media?.duration ?? null,
+      progressSec: progressFor(item.id)?.currentTime ?? 0,
+    })
   }
 
   const viewSeries = () => {

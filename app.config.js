@@ -250,6 +250,13 @@ module.exports = {
           // A TV or browser's "sign in with your phone" QR code points here, so
           // scanning it with the system camera opens the approve screen in-app.
           { scheme: 'https', host: 'app.hearthshelf.com', pathPrefix: '/link' },
+          // A shared book link. Tapping one in a message opens it in the app,
+          // which is the point - the app can check the listener's OWN library and
+          // jump straight into their copy, which the web page cannot do for a
+          // self-hosted server it has no credentials for. Someone WITHOUT the app
+          // installed is unaffected: the same URL stays a real web page, which is
+          // what most recipients of a share link will see.
+          { scheme: 'https', host: 'app.hearthshelf.com', pathPrefix: '/share' },
         ],
         category: ['BROWSABLE', 'DEFAULT'],
       },

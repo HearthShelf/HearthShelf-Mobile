@@ -56,6 +56,7 @@ import { finishDatePrompt } from '@/ui/FinishDatePrompt'
 import { choose, confirm } from '@/ui/confirm'
 import { RemovedFromServerNotice } from '@/ui/RemovedFromServerNotice'
 import { showToast } from '@/ui/Toast'
+import { ShareBookSheet, type ShareBookHandle } from '@/ui/ShareBookSheet'
 import {
   getDownloadsState,
   subscribeDownloads,
@@ -251,6 +252,7 @@ export default function ItemDetailScreen() {
     cleanupAccess === 'hs' || (cleanupAccess === 'legacy' && isAdminAccount && editAccess.remove)
 
   const chaptersSheetRef = useRef<SheetRef>(null)
+  const shareSheetRef = useRef<ShareBookHandle>(null)
   const overflowSheetRef = useRef<SheetRef>(null)
   const manageSheetRef = useRef<SheetRef>(null)
   const bookmarksSheetRef = useRef<SheetRef>(null)
@@ -562,10 +564,26 @@ export default function ItemDetailScreen() {
     if (!confirmed) show('Bookmark removed (will sync)')
   }
 
-  const shareBook = async () => {
+  const shareBook = () => {
     overflowSheetRef.current?.dismiss()
-    const narr = narratorName ? `, narrated by ${narratorName}` : ''
-    await Share.share({ message: `${title} by ${authorName || 'Unknown author'}${narr}` })
+    // Opens the share sheet rather than firing the OS one: the link has to be
+    // minted first, and whether to include the current position is a choice the
+    // sharer has to make before it exists. The old behaviour here sent a bare
+    // title string, which gave the recipient no way to open the book.
+    shareSheetRef.current?.present({
+      title,
+      author: authorName,
+      narrator: narratorName,
+      asin: meta.asin ?? null,
+      series: meta.series?.[0]?.name ?? null,
+      // Deliberately NOT the local cover URL: it points at the self-hosted
+      // server, which a stranger cannot reach. The landing page falls back to a
+      // placeholder, which is better than a broken image and leaks nothing.
+      coverUrl: null,
+      duration,
+      progressSec: currentTime,
+      chapters,
+    })
   }
 
   const downloadBook = () => {
@@ -894,6 +912,7 @@ export default function ItemDetailScreen() {
       {/* Pushed above the tabs navigator, so it renders its own copy of the bar
           (see player.tsx) rather than inheriting the tabs layout's. */}
 
+      <ShareBookSheet ref={shareSheetRef} onError={(m) => showToast(m)} />
       <Sheet ref={chaptersSheetRef} title="Chapters" snapPoints={['70%']}>
         <BottomSheetScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
           {chapters.map((c, i) => (

@@ -101,6 +101,7 @@ import { useBackHandler, useSheetBackHandler } from '@/ui/useBackHandler'
 import { AppTabBar, TAB_BAR_HEIGHT, VNAV_WIDTH, useGoToTab, useNavMode } from '@/ui/AppTabBar'
 import { MiniPlayer } from '@/player/MiniPlayer'
 import { haptics } from '@/ui/haptics'
+import { ShareBookSheet, type ShareBookHandle } from '@/ui/ShareBookSheet'
 import {
   DUR,
   LIFT_REJECT,
@@ -203,6 +204,7 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   const skipFeedbackRef = useRef<SkipFeedbackHandle>(null)
   const bookActionsRef = useRef<BookActionsHandle>(null)
 
+  const shareRef = useRef<ShareBookHandle>(null)
   // Long-press any carousel cover to open the same actions sheet the home
   // shelves use. The deck page only carries id/title/author, so resolve the
   // full library item (the sheet needs libraryId + media.duration) before
@@ -1584,7 +1586,12 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
             onMove={moveBookmark}
           />
           <PlayerNotesSheet ref={notesRef} onToast={(msg) => toast.show(msg)} />
-          <BookActionsSheet ref={bookActionsRef} onToast={(msg) => toast.show(msg)} />
+          <BookActionsSheet
+            ref={bookActionsRef}
+            onToast={(msg) => toast.show(msg)}
+            onShare={(book) => shareRef.current?.present(book)}
+          />
+          <ShareBookSheet ref={shareRef} onError={(msg) => toast.show(msg)} />
           {libraryId && (
             <AddToListSheet
               ref={addToListRef}

@@ -229,3 +229,61 @@ export async function reportMobileCrash(
     return false
   }
 }
+
+// ---------------------------------------------------------------------------
+// Share links
+// ---------------------------------------------------------------------------
+
+/** The bibliographic facts a share link carries. Mirrors the control plane's
+ *  public resolve response (HearthShelf-WebApp/docs/share-links.md). */
+export interface SharedBookResponse {
+  id: string
+  title: string
+  author: string | null
+  narrator: string | null
+  asin: string | null
+  series: string | null
+  coverUrl: string | null
+  duration: number | null
+  /** Seconds, or null for "the book" rather than "second 0". */
+  t: number | null
+  chapterTitle: string | null
+  expiresAt: number | null
+}
+
+export interface CreateShareInput {
+  title: string
+  author?: string | null
+  narrator?: string | null
+  asin?: string | null
+  series?: string | null
+  coverUrl?: string | null
+  duration?: number | null
+  /** Seconds. Omit for a link to the book rather than a moment in it. */
+  t?: number | null
+  chapterTitle?: string | null
+}
+
+/** Mint a share link. Any signed-in user may: the link carries no audio and no
+ *  library listing, so it needs no privilege (unlike ABS's native share). */
+export async function createShareLink(
+  getToken: GetToken,
+  input: CreateShareInput,
+): Promise<{ id: string; url: string; share: SharedBookResponse }> {
+  return request(getToken, '/share', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/**
+ * Resolve a share link.
+ *
+ * A bare fetch, NOT `request`, for the same reason changelog.ts is: the endpoint
+ * is public. Going through `request` would attach a bearer token that is not
+ * needed and, worse, could fire the session-expired handler on a 401 - signing
+ * someone out because they opened a friend's book link.
+ */
+export async function resolveShareLink(id: string): Promise<SharedBookResponse | null> {
+  const res = await fetchWithTimeout(`${CONTROL_PLANE_URL}/share/${encodeURIComponent(id)}`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new ApiError(res.status, res.statusText)
+  return (await res.json()) as SharedBookResponse
+}

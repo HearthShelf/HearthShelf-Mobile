@@ -114,6 +114,7 @@ import { ReleaseCountdownBanner } from '@/ui/ReleaseCountdownBanner'
 import { Toast, useToast } from '@/ui/Toast'
 import { useBackHandler, useSheetBackHandler } from '@/ui/useBackHandler'
 import { haptics } from '@/ui/haptics'
+import { ShareBookSheet, type ShareBookHandle } from '@/ui/ShareBookSheet'
 import { radius, spacing, type Palette } from '@/ui/theme'
 import { useContentInset } from '@/ui/useContentInset'
 import { useColors, useTheme } from '@/ui/ThemeProvider'
@@ -264,6 +265,7 @@ export default function HomeScreen() {
   }, [shelves, heroId])
   const { message: toast, show: showToast } = useToast()
   const actionsRef = useRef<BookActionsHandle>(null)
+  const shareRef = useRef<ShareBookHandle>(null)
   const queueSheetRef = useRef<SheetHandle>(null)
   const scrollRef = useRef<ScrollView>(null)
   // Re-tapping the Home tab while already on it scrolls back to the top.
@@ -898,7 +900,9 @@ export default function HomeScreen() {
         onMarkedFinished={handleMarkedFinished}
         onDismissed={handleDismissed}
         onToast={showToast}
+        onShare={(book) => shareRef.current?.present(book)}
       />
+      <ShareBookSheet ref={shareRef} onError={showToast} />
       <QueueSheet
         ref={queueSheetRef}
         onJump={async (itemId) => {
