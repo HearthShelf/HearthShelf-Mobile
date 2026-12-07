@@ -44,7 +44,11 @@ import { AppState } from 'react-native'
 import type { Dismissals, HSSubscription } from '@hearthshelf/core'
 import { ABSRequestError, setItemFinished, resetItemProgress } from '@/api/abs'
 import { addDismissal, removeDismissal } from '@/api/dismissals'
-import { createSubscription, deleteSubscription } from '@/api/subscriptions'
+import {
+  createSubscription,
+  deleteSubscription,
+  setSubscriptionAutoQueue,
+} from '@/api/subscriptions'
 import { setRating } from '@/api/ratings'
 import { getSession } from '@/api/session'
 import { ConnectionError } from '@/api/connectionError'
@@ -65,6 +69,10 @@ export type PendingAction =
     }
   | { type: 'follow'; sub: HSSubscription; at: number }
   | { type: 'unfollow'; sub: HSSubscription; at: number }
+  // "Queue it when it lands" flipped on a follow the server already has. Keyed
+  // separately from follow/unfollow: those collapse with each other because the
+  // row's existence is one fact, while this changes a field on a row that stays.
+  | { type: 'autoqueue'; sub: HSSubscription; autoQueue: boolean; at: number }
   | { type: 'rating'; itemKey: string; rating: number | null; at: number }
 
 /** What a write did: reached the server, or was saved to send later. */
@@ -106,6 +114,13 @@ export function followKey(sub: Pick<HSSubscription, 'kind' | 'asin' | 'seriesAsi
   return `follow:${sub.kind}:${(target ?? '').toLowerCase()}`
 }
 
+/** One key per followed thing, so repeated flips of the toggle collapse to the
+ *  last one the listener chose. */
+export function autoQueueKey(sub: Pick<HSSubscription, 'kind' | 'asin' | 'seriesAsin'>): string {
+  const target = sub.kind === 'series' ? sub.seriesAsin : sub.asin
+  return `autoqueue:${sub.kind}:${(target ?? '').toLowerCase()}`
+}
+
 export function ratingKey(itemKey: string): string {
   return `rating:${itemKey}`
 }
@@ -121,6 +136,8 @@ function keyOf(a: PendingAction): string {
     case 'follow':
     case 'unfollow':
       return followKey(a.sub)
+    case 'autoqueue':
+      return autoQueueKey(a.sub)
     case 'rating':
       return ratingKey(a.itemKey)
   }
@@ -278,6 +295,11 @@ export function overlaySubscriptions(server: HSSubscription[]): HSSubscription[]
       if (!out.some((s) => s.id === a.sub.id)) out = [a.sub, ...out]
     } else if (a.type === 'unfollow') {
       if (out.some((s) => s.id === a.sub.id)) out = out.filter((s) => s.id !== a.sub.id)
+    } else if (a.type === 'autoqueue') {
+      // The server still reports the old flag until this sends, so carry the
+      // listener's choice over the refreshed row - otherwise the toggle flips
+      // back by itself on the next foreground.
+      out = out.map((s) => (s.id === a.sub.id ? { ...s, autoQueue: a.autoQueue } : s))
     }
   }
   return out
@@ -342,6 +364,9 @@ async function send(a: PendingAction): Promise<SendResult> {
         return 'done'
       case 'unfollow':
         await deleteSubscription(a.sub.id)
+        return 'done'
+      case 'autoqueue':
+        await setSubscriptionAutoQueue(a.sub.id, a.autoQueue)
         return 'done'
       case 'rating':
         await setRating(a.itemKey, a.rating)
@@ -451,7 +476,7 @@ async function refreshAfterFlush(types: Set<PendingAction['type']>): Promise<voi
       const dismissals = await import('@/store/dismissals')
       void dismissals.hydrateDismissals()
     }
-    if (types.has('follow') || types.has('unfollow')) {
+    if (types.has('follow') || types.has('unfollow') || types.has('autoqueue')) {
       const subs = await import('./subscriptions')
       void subs.refreshSubscriptions()
     }

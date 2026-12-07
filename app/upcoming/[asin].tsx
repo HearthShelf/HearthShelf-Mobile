@@ -36,6 +36,7 @@ import {
   findSubscription,
   subscribe,
   unsubscribe,
+  setAutoQueue,
 } from '@/player/subscriptions'
 import { AppText, Cover, IconButton, Loading, Screen, Touchable, icons } from '@/ui/primitives'
 import { AppTabBar, tabFromParam, useGoToTab } from '@/ui/AppTabBar'
@@ -230,7 +231,9 @@ export default function UpcomingBookScreen() {
 
   // A live clock so the countdown actually ticks down instead of lying after
   // midnight: re-derive every 60s, or every 1s in the final hour before release.
-  const followed = !!findSubscription({ kind: 'book', asin: book.asin })
+  const bookSub = findSubscription({ kind: 'book', asin: book.asin })
+  const followed = !!bookSub
+  const autoQueued = bookSub?.autoQueue === true
   const upcoming = isUpcoming(book, now)
   const days = daysUntilRelease(book, now)
   const countdown = countdownLabel(book, now)
@@ -263,6 +266,25 @@ export default function UpcomingBookScreen() {
       if (outcome === 'queued') showToast(QUEUED_MESSAGE)
     } catch {
       // The store rolled the change back; say so instead of looking like a no-op.
+      showToast("Couldn't save that. Check your connection and try again.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // "Add it to my queue when it arrives." The server does the adding (the
+  // release job appends the book to the hand-queued list as it lands), so this
+  // only records the choice on the follow.
+  const toggleAutoQueue = async () => {
+    if (busy) return
+    const sub = findSubscription({ kind: 'book', asin: book.asin })
+    if (!sub) return
+    setBusy(true)
+    haptics.select()
+    try {
+      const outcome = await setAutoQueue(sub.id, !autoQueued)
+      if (outcome === 'queued') showToast(QUEUED_MESSAGE)
+    } catch {
       showToast("Couldn't save that. Check your connection and try again.")
     } finally {
       setBusy(false)
@@ -390,6 +412,20 @@ export default function UpcomingBookScreen() {
                 : 'Notify me when it’s out'}
             </AppText>
           </Touchable>
+          {/* Only meaningful once you're following: the server queues the book
+              off the follow when it lands in your library. */}
+          {followed ? (
+            <Touchable style={styles.buyBtn} onPress={toggleAutoQueue} disabled={busy}>
+              <Icon
+                name={autoQueued ? icons.checkCircle : icons.queue}
+                size={18}
+                color={autoQueued ? colors.accent : colors.textMuted}
+              />
+              <AppText variant="label" color={autoQueued ? colors.accent : colors.textMuted}>
+                {autoQueued ? 'Will be added to your queue' : 'Add to my queue when it arrives'}
+              </AppText>
+            </Touchable>
+          ) : null}
           {hasDirectAudibleListing ? (
             <Touchable style={styles.buyBtn} onPress={() => Linking.openURL(audibleStoreUrl(book))}>
               <AppText variant="label" color={colors.text}>

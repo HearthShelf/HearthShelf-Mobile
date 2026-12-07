@@ -18,8 +18,10 @@ import {
   getSubscriptions,
   createSubscription,
   deleteSubscription as apiDelete,
+  setSubscriptionAutoQueue as apiSetAutoQueue,
 } from '@/api/subscriptions'
 import {
+  autoQueueKey,
   cancelPendingAction,
   enqueueAction,
   followKey,
@@ -120,6 +122,7 @@ export async function subscribe(create: HSSubscriptionCreate): Promise<WriteOutc
     id,
     available: false,
     availableAt: null,
+    autoQueue: create.autoQueue === true,
     createdAt: Date.now(),
   }
   set({ subscriptions: [optimistic, ...state.subscriptions] })
@@ -142,6 +145,45 @@ export async function subscribe(create: HSSubscriptionCreate): Promise<WriteOutc
     if (isTransportFailure(e)) return queue()
     set({ subscriptions: state.subscriptions.filter((s) => s.id !== id) })
     throw new Error('subscribe_failed')
+  }
+}
+
+/**
+ * Turn "add it to my queue when it arrives" on or off for a follow that exists.
+ * Optimistic; queued offline ('queued'); rolls back only when the server refused.
+ *
+ * A follow still waiting to sync is handled by rewriting that queued follow
+ * instead of sending a change for a row the server has never seen.
+ */
+export async function setAutoQueue(id: string, autoQueue: boolean): Promise<WriteOutcome> {
+  const prev = state.subscriptions
+  const sub = prev.find((s) => s.id === id)
+  if (!sub) throw new Error('autoqueue_failed')
+  set({
+    subscriptions: prev.map((s) => (s.id === id ? { ...s, autoQueue } : s)),
+  })
+  const queuedFollow = pendingFor(followKey(sub))
+  if (queuedFollow?.type === 'follow' && queuedFollow.sub.id === id) {
+    enqueueAction({
+      type: 'follow',
+      sub: { ...queuedFollow.sub, autoQueue },
+      at: queuedFollow.at,
+    })
+    return 'queued'
+  }
+  const queue = (): WriteOutcome => {
+    enqueueAction({ type: 'autoqueue', sub, autoQueue, at: Date.now() })
+    return 'queued'
+  }
+  if (shouldQueueNow()) return queue()
+  try {
+    await apiSetAutoQueue(id, autoQueue)
+    cancelPendingAction(autoQueueKey(sub))
+    return 'synced'
+  } catch (e) {
+    if (isTransportFailure(e)) return queue()
+    set({ subscriptions: prev })
+    throw new Error('autoqueue_failed')
   }
 }
 

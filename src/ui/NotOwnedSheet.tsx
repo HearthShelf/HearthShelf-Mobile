@@ -6,9 +6,9 @@
  *
  * This is also where the per-book actions for an unowned book live, so they sit
  * in one tray the way an owned book's actions do:
- *   Follow  - tell me when it lands (an unreleased book can't be requested;
- *             requesting a book already follows it, so this is for the ones
- *             that can't be requested yet)
+ *   Follow  - tell me when it lands. Independent of requesting: a request is
+ *             often made on someone else's behalf, so it never follows the book
+ *             for you. Say so here if you also want to be told.
  *   Ignore  - it will never be an audiobook (an ebook-only side story, a print
  *             edition), so stop counting it against the series
  */

@@ -47,6 +47,25 @@ export async function createSubscription(
   return data.subscription
 }
 
+/**
+ * Turn "add it to my queue when it arrives" on or off for a follow that already
+ * exists. The server owns the arrival side: the release job appends the book to
+ * the durable hand-queued list as it lands, so nothing here has to watch for it.
+ */
+export async function setSubscriptionAutoQueue(id: string, autoQueue: boolean): Promise<void> {
+  const { serverUrl, token } = requireSession()
+  const res = await fetchWithTimeout(`${serverUrl}/hs/subscriptions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ autoQueue }),
+  })
+  if (!res.ok) throw new Error(`autoqueue ${res.status}`)
+}
+
 export async function deleteSubscription(id: string): Promise<void> {
   const { serverUrl, token } = requireSession()
   const res = await fetchWithTimeout(`${serverUrl}/hs/subscriptions/${encodeURIComponent(id)}`, {
