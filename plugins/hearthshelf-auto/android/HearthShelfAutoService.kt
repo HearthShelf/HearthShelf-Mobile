@@ -722,6 +722,10 @@ class HearthShelfAutoService : MediaLibraryService() {
         }
       }
       override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        // Releasing the player on shutdown can time out and report itself as a
+        // player error (HS-MOBILEAPP-50). The service is going away: nothing to
+        // report or recover.
+        if (releasing) return
         // The car player had NO error handler: a failed stream or prepare (expired
         // token, dead network, unplayable media) died silently, leaving the head
         // unit stuck with no signal anywhere. Report it so it is diagnosable.
@@ -1161,6 +1165,9 @@ class HearthShelfAutoService : MediaLibraryService() {
     else -> "reason $reason"
   }
 
+  /** Set while onDestroy releases the player; see onPlayerError. */
+  @Volatile private var releasing = false
+
   override fun onDestroy() {
     stopTick()
     // Hand control back to the phone player and tell JS the car is gone, so the
@@ -1173,6 +1180,7 @@ class HearthShelfAutoService : MediaLibraryService() {
     // Persist the final ABSOLUTE position so closing the car app doesn't lose it.
     // awaitFinal: the offline bank must complete before this process can go away.
     rawPlayer?.let { val abs = absolutePositionMs(it); if (abs > 0) syncProgress(abs, force = true, awaitFinal = true) }
+    releasing = true
     session?.run {
       player.release()
       release()
