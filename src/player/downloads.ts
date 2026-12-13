@@ -1587,6 +1587,44 @@ export function localSourceFor(itemId: string): DownloadEntry | null {
   return e
 }
 
+/**
+ * Fetch a downloaded book's cover again after it changed on the server.
+ *
+ * Covers prefer the saved cover.jpg, which is fetched once at download time, so
+ * without this a new cover never reached a downloaded book on this phone. The
+ * new picture goes to a new file name: the image cache keys on the uri, so
+ * overwriting cover.jpg in place would keep drawing the old picture. The old
+ * file is removed only once the new one is saved, so a failed fetch keeps it.
+ */
+export async function refreshDownloadCover(itemId: string): Promise<void> {
+  const cur = state.byId.get(itemId)
+  if (!cur || cur.status !== 'done') return
+  const url = coverUrl(itemId)
+  if (!url) return
+  const dir = itemDir(itemId)
+  const next = new File(dir, `cover-${Date.now()}.jpg`)
+  try {
+    const r = await createDownloadResumable(url, next.uri, {}).downloadAsync()
+    if (!r || r.status >= 400 || !next.exists) {
+      if (next.exists) next.delete()
+      return
+    }
+  } catch {
+    return
+  }
+  const old = state.byId.get(itemId)?.coverUri
+  patch(itemId, { coverUri: next.uri })
+  persist()
+  if (old && old !== next.uri) {
+    try {
+      const oldFile = new File(dir, baseName(old))
+      if (oldFile.exists) oldFile.delete()
+    } catch {
+      // a leftover file only costs a little space; deleteDownload removes the folder
+    }
+  }
+}
+
 /** Local file uri of a downloaded book's cover, or null. Covers show offline
  *  (and save a network round-trip online) by reading the saved cover.jpg. */
 export function localCoverFor(itemId: string): string | null {

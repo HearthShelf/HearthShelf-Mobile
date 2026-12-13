@@ -21,6 +21,7 @@ import {
   uploadItemCover,
   type MetadataProvider,
 } from '@/api/itemEdit'
+import { refreshDownloadCover } from '@/player/downloads'
 import { notifyCoverChanged } from '@/store/libraryEdits'
 import { BookEditShell } from '@/ui/bookEdit/BookEditShell'
 import { AppText, Chip, Cover } from '@/ui/primitives'
@@ -73,6 +74,7 @@ function CoverForm({ detail }: { detail: ABSLibraryItemDetail }) {
 
   const done = () => {
     notifyCoverChanged(detail.id)
+    void refreshDownloadCover(detail.id)
     showToast('Cover updated')
     router.back()
   }

@@ -23,6 +23,7 @@ import {
   type MetadataMatch,
   type MetadataProvider,
 } from '@/api/itemEdit'
+import { refreshDownloadCover } from '@/player/downloads'
 import { notifyCoverChanged } from '@/store/libraryEdits'
 import { BookEditShell } from '@/ui/bookEdit/BookEditShell'
 import { confirm } from '@/ui/confirm'
@@ -79,6 +80,7 @@ function MatchForm({ detail }: { detail: ABSLibraryItemDetail }) {
   const finish = (message: string) => {
     // A match can bring a new cover as well as new details.
     notifyCoverChanged(detail.id)
+    void refreshDownloadCover(detail.id)
     showToast(message)
     router.back()
   }
