@@ -267,6 +267,11 @@ module.exports = {
     // Health apps policy, so strip it from the merged manifest.
     blockedPermissions: ['android.permission.ACTIVITY_RECOGNITION'],
     predictiveBackGestureEnabled: false,
+    // No Android backup. The app's storage holds live server credentials (the
+    // ABS token the car/notification services read, cached sessions), and a
+    // device or cloud backup would copy them off the phone. Everything here can
+    // be restored by signing in again.
+    allowBackup: false,
   },
   web: {
     favicon: './assets/favicon.png',
