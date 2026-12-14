@@ -328,3 +328,28 @@ jobs:
       - name: Clean up signing assets
         if: always()
         run: rm -f fastlane/dist.p12 fastlane/profile.mobileprovision
+
+  # GitHub's own failed-run email depends on personal notification settings and
+  # is easy to miss; a red iOS job went unnoticed for three releases. Open an
+  # issue (which emails the assignee) naming each platform that failed.
+  alert:
+    needs: [version, android, ios, publish]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue for the failed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          body=$(printf 'Release %s did not fully ship.\n\n- Android: %s\n- iOS: %s\n- Release notes + GitHub Release: %s\n\nRun: %s\n' \
+            "$TAG" "$ANDROID" "$IOS" "$PUBLISH" "$RUN_URL")
+          gh issue create --title "Release $TAG failed" --body "$body" --assignee Wutname1 \
+            || gh issue create --title "Release $TAG failed" --body "$body"
