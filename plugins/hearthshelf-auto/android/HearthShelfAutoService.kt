@@ -48,6 +48,41 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /**
+ * Which apps may connect to our media sessions.
+ *
+ * Both services are exported (the car, watches, Assistant and Bluetooth must
+ * reach them), so without a check ANY installed app could bind, browse the
+ * listener's library and read the now-playing metadata, whose URLs carry the
+ * ABS token. Allowed: our own app, controllers the system marks trusted (system
+ * apps, MEDIA_CONTENT_CONTROL holders, enabled notification listeners), the
+ * platform's anonymous legacy controller (lock screen / Bluetooth / headset
+ * keys on some versions), and a short list of known car / watch / assistant
+ * apps that are ordinary installs on many phones.
+ */
+internal val KNOWN_MEDIA_CONTROLLERS = setOf(
+  "com.google.android.projection.gearhead", // Android Auto
+  "com.google.android.autosimulator",       // Desktop Head Unit
+  "com.google.android.googlequicksearchbox", // Google Assistant
+  "com.google.android.apps.googleassistant",
+  "com.google.android.wearable.app",        // Wear OS companion
+  "com.google.android.apps.wear.companion",
+  "com.google.android.gms",                 // Cast / Nearby
+  "com.waze",                               // in-app audio player
+  "com.android.systemui",
+  "com.android.bluetooth",
+  "android.media.session.MediaController",  // RemoteUserInfo.LEGACY_CONTROLLER
+)
+
+internal fun isAllowedMediaController(ownPackage: String, controller: MediaSession.ControllerInfo): Boolean {
+  val pkg = controller.packageName
+  return pkg == ownPackage ||
+    controller.isTrusted ||
+    pkg in KNOWN_MEDIA_CONTROLLERS ||
+    pkg.startsWith("com.android.car") ||
+    pkg.startsWith("com.google.android.car")
+}
+
+/**
  * Native Android Auto car surface for HearthShelf.
  *
  * Google forbids the Car App Library template model for media apps - audio apps
@@ -1256,6 +1291,10 @@ class HearthShelfAutoService : MediaLibraryService() {
       session: MediaSession,
       controller: MediaSession.ControllerInfo
     ): MediaSession.ConnectionResult {
+      if (!isAllowedMediaController(packageName, controller)) {
+        trace("controller refused: ${controller.packageName}")
+        return MediaSession.ConnectionResult.reject()
+      }
       val available = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
         .buildUpon()
         .add(SessionCommand(CMD_REWIND, Bundle.EMPTY))

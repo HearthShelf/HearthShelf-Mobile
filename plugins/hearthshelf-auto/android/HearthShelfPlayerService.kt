@@ -1128,6 +1128,10 @@ class HearthShelfPlayerService : MediaSessionService() {
       session: MediaSession,
       controller: MediaSession.ControllerInfo
     ): MediaSession.ConnectionResult {
+      // Same allowlist as the car service (see isAllowedMediaController).
+      if (!isAllowedMediaController(packageName, controller)) {
+        return MediaSession.ConnectionResult.reject()
+      }
       val available = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
         .buildUpon()
         .add(SessionCommand(CMD_REWIND, Bundle.EMPTY))
