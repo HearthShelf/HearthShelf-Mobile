@@ -25,7 +25,10 @@ PRODUCT="${PRODUCT:-HearthShelf-Mobile}"
 REF_NAME="${GITHUB_REF_NAME:-$(git describe --tags --abbrev=0 2>/dev/null || echo '')}"
 VERSION="${RELEASE_VERSION:-${REF_NAME#v}}"
 DOWNLOAD_URL="${DOWNLOAD_URL:-}"
-RELEASED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# The tag's own date, so a release posted late (a backfill) still sorts in
+# release order; the app's What's New cuts the list by that order.
+RELEASED_AT="$(TZ=UTC git for-each-ref --format='%(creatordate:format-local:%Y-%m-%dT%H:%M:%SZ)' "refs/tags/${REF_NAME}" 2>/dev/null || true)"
+[ -n "$RELEASED_AT" ] || RELEASED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # --- Commit range: prev tag .. this tag; first-ever tag => whole history ------
 # On the very first release there is no previous tag, so a bare ref walks all

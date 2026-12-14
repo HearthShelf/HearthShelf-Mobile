@@ -15,8 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        # main's scripts, not the tag's: older tags have older scripts. All tags
+        # come with the full history, so the tag is still the commit range.
         with:
-          ref: ${{ inputs.tag }}
           fetch-depth: 0
 
       - name: Post changelog
