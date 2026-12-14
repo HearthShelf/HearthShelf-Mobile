@@ -333,15 +333,39 @@ export default function SignInScreen() {
     )
   }
 
+  // For an account with an authenticator the email code is only the first
+  // step: the service answers { twoFactorRedirect } instead of a session, and
+  // we move on to the authenticator step.
   function onVerifyCode() {
     beginSignIn('email-code')
-    return run('That code', () =>
-      authClient.signIn.emailOtp({ email: email.trim(), otp: code.trim() }),
+    let needsTwoFactor = false
+    return run(
+      'That code',
+      async () => {
+        const res = await authClient.signIn.emailOtp({ email: email.trim(), otp: code.trim() })
+        const data = (res as { data?: { twoFactorRedirect?: boolean } } | undefined)?.data
+        if (data?.twoFactorRedirect) needsTwoFactor = true
+        return res
+      },
+      () => {
+        if (!needsTwoFactor) {
+          done()
+          return
+        }
+        setCode('')
+        setStep('two-factor')
+      },
     )
   }
 
+  // Six digits from the authenticator app, or one of the longer backup codes.
   function onVerifyTwoFactor() {
-    return run('That code', () => authClient.twoFactor.verifyTotp({ code: code.trim() }))
+    const value = code.trim()
+    return run('That code', () =>
+      /^\d{6}$/.test(value)
+        ? authClient.twoFactor.verifyTotp({ code: value })
+        : authClient.twoFactor.verifyBackupCode({ code: value }),
+    )
   }
 
   const errorBanner = error ? (
@@ -424,14 +448,16 @@ export default function SignInScreen() {
               <View style={styles.formCard}>
                 <Text style={styles.stepTitle}>Two-factor code</Text>
                 <Text style={styles.stepHint}>
-                  Open your authenticator app and enter the 6-digit code.
+                  Open your authenticator app and enter the 6-digit code, or use one of your backup
+                  codes.
                 </Text>
                 <TextInput
                   style={styles.codeInput}
                   placeholder="000000"
                   placeholderTextColor={INK.faint}
-                  keyboardType="number-pad"
-                  maxLength={6}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={24}
                   value={code}
                   onChangeText={setCode}
                 />
