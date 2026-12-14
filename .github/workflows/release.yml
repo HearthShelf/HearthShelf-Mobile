@@ -193,8 +193,12 @@ jobs:
   # that only half exists, and a changelog script failure can't red-flag an
   # Android build that already uploaded to Play.
   publish:
-    # Both platform jobs must be green - `needs` alone gates this, no `if` guard.
+    # Runs once Android has shipped, even if iOS failed. Android users are already
+    # on this build, and its What's New sheet reads these notes; waiting on iOS
+    # left 0.13.0-0.15.0 with no notes while TestFlight was blocked by an expired
+    # App Store Connect agreement. `ios` stays in needs so this waits for it.
     needs: [version, android, ios]
+    if: ${{ always() && needs.version.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # required to create the release

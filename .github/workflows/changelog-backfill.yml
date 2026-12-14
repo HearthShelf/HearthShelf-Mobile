@@ -1,0 +1,38 @@
+# Posts one already-tagged release's notes to hearthshelf.com by hand, for a
+# release whose publish job never ran. Safe to repeat: the API upserts by
+# product + version.
+name: Changelog backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to post (for example 0.14.0)
+        required: true
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Post changelog
+        env:
+          TAG: ${{ inputs.tag }}
+          CHANGELOG_API_KEY: ${{ secrets.CHANGELOG_API_KEY }}
+          CHANGELOG_API_URL: https://hearthshelf.com/api/v1/changelogs
+          PRODUCT: HearthShelf-Mobile
+          DOWNLOAD_URL: https://play.google.com/store/apps/details?id=com.hearthshelf.mobile
+        run: |
+          chmod +x .github/scripts/*.sh
+          RAW="${TAG#v}"
+          VER=$(printf '%s' "$RAW" \
+            | sed -E 's/-(beta|b)\.?([0-9]+)/-Beta\2/I' \
+            | sed -E 's/-(alpha|a)\.?([0-9]+)/-Alpha\2/I' \
+            | sed -E 's/-rc\.?([0-9]+)/-RC\1/I')
+          GITHUB_REF="refs/tags/$TAG" GITHUB_REF_NAME="$TAG" RELEASE_VERSION="$VER" \
+            .github/scripts/upload-changelog.sh
+          cat CHANGELOG.md >> "$GITHUB_STEP_SUMMARY"
