@@ -150,7 +150,7 @@ export async function forgetHint(serverId: string): Promise<void> {
  *
  * Guarantees the callers rely on:
  *  - A `local` candidate appears ONLY when we are on Wi-Fi AND it carries an
- *    identity key. Off Wi-Fi it is omitted entirely, so a private IP is never
+ *    identity key AND it is https (plain http LAN addresses are never used). Off Wi-Fi it is omitted entirely, so a private IP is never
  *    dialled over cellular.
  *  - The list is never empty as long as `server.url` is set, so a failure to
  *    resolve hints can't strand the connect.
@@ -158,8 +158,16 @@ export async function forgetHint(serverId: string): Promise<void> {
 export async function buildCandidates(server: LinkedServer): Promise<Candidate[]> {
   const list: Candidate[] = []
 
-  // LAN first - but only on Wi-Fi, and only if we can authenticate it.
-  if (server.localUrl && server.identityKey && (await onWifi())) {
+  // LAN first - but only on Wi-Fi, only if we can authenticate it, and only over
+  // https. The identity check proves who answered once, but the grant and every
+  // later request carrying the ABS token are separate requests: over plain http
+  // anyone on the network can read them or relay the check to the real server.
+  if (
+    server.localUrl &&
+    server.identityKey &&
+    server.localUrl.toLowerCase().startsWith('https://') &&
+    (await onWifi())
+  ) {
     list.push({
       kind: 'local',
       url: server.localUrl,

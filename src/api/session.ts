@@ -218,6 +218,8 @@ export async function hydrateSession(currentNetworkScope?: string): Promise<AbsS
     if (!raw) return null
     const parsed = parseSession(raw)
     if (!parsed) return null
+    // A token saved for a plain http address would go out unencrypted.
+    if (!parsed.serverUrl.toLowerCase().startsWith('https://')) return null
     if (parsed.via === 'local' || isPrivateOrigin(parsed.serverUrl)) {
       if (!currentNetworkScope || parsed.networkScope !== currentNetworkScope) return null
     }
