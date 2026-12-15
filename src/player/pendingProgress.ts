@@ -30,11 +30,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
   ABSRequestError,
   closeSession,
+  getMe,
   syncLocalSession,
   syncLocalSessions,
   type LocalSession,
 } from '@/api/abs'
-import { getSession } from '@/api/session'
+import { currentServerId, getSession } from '@/api/session'
+import { getMeId, subscribeMeId } from '@/api/me'
 import { breadcrumb } from '@/lib/crashLog'
 import { progressFor } from '@/store/progress'
 import { notifyServerReached, isLiveSession } from './syncState'
@@ -57,6 +59,36 @@ const MAX_PENDING = 500
 export const BACKGROUND_FLUSH_TASK = 'hs-flush-pending-progress'
 
 let state: PendingSessionState = { byId: new Map() }
+
+/**
+ * Who each banked session belongs to: `<server>|<ABS user id>`. A flush sends
+ * with whatever server and token are active NOW, so without this a listen
+ * banked by one account (or on one server) was replayed into whichever account
+ * signed in next. Records are only sent while their owner is the active one;
+ * others wait for that account to come back. Records from builds that did not
+ * tag an owner have no entry and go to the next account that flushes, as
+ * before.
+ */
+let owners = new Map<string, string>()
+/** Last owner seen while signed in, persisted so a listen banked offline on a
+ *  cold start (before /api/me can answer) is still tagged. */
+let lastOwner: string | null = null
+const LAST_OWNER_KEY = 'hs.pendingSessions.owner.v1'
+
+function liveOwner(): string | null {
+  const session = getSession()
+  const me = getMeId()
+  if (!session || !me) return null
+  return `${currentServerId() ?? session.serverUrl}|${me}`
+}
+
+function noteOwner(): void {
+  const owner = liveOwner()
+  if (!owner || owner === lastOwner) return
+  lastOwner = owner
+  void AsyncStorage.setItem(LAST_OWNER_KEY, owner).catch(() => {})
+}
+subscribeMeId(noteOwner)
 const listeners = new Set<() => void>()
 
 function emit(byId: Map<string, LocalSession>): void {
@@ -66,7 +98,8 @@ function emit(byId: Map<string, LocalSession>): void {
 
 function persist(): void {
   const items = [...state.byId.values()]
-  void AsyncStorage.setItem(STORE_KEY, JSON.stringify({ items })).catch(() => {})
+  const ownerOf = Object.fromEntries(owners)
+  void AsyncStorage.setItem(STORE_KEY, JSON.stringify({ items, owners: ownerOf })).catch(() => {})
 }
 
 export function getPendingSessionState(): PendingSessionState {
@@ -107,9 +140,11 @@ export function pendingBooks(): { libraryItemId: string; displayTitle: string }[
 /** Load persisted pending sessions on app start. */
 export async function hydratePendingProgress(): Promise<void> {
   try {
+    lastOwner = (await AsyncStorage.getItem(LAST_OWNER_KEY)) || lastOwner
     const raw = await AsyncStorage.getItem(STORE_KEY)
     if (!raw) return
-    const parsed = JSON.parse(raw) as { items?: LocalSession[] }
+    const parsed = JSON.parse(raw) as { items?: LocalSession[]; owners?: Record<string, string> }
+    owners = new Map(Object.entries(parsed.owners ?? {}))
     const byId = new Map<string, LocalSession>()
     for (const s of parsed.items ?? []) {
       if (!s || typeof s.libraryItemId !== 'string') continue
@@ -133,6 +168,11 @@ export function recordLocalSession(session: LocalSession): void {
   if (!session.libraryItemId || !session.id) return
   const byId = new Map(state.byId)
   byId.set(session.id, session)
+  if (!owners.has(session.id)) {
+    noteOwner()
+    const owner = liveOwner() ?? lastOwner
+    if (owner) owners.set(session.id, owner)
+  }
   // Drop the oldest if we somehow blow past the ceiling. Never touches the
   // session being written.
   if (byId.size > MAX_PENDING) {
@@ -142,6 +182,7 @@ export function recordLocalSession(session: LocalSession): void {
     let dropped = 0
     for (const s of oldest) {
       if (s.id !== session.id && byId.delete(s.id)) {
+        owners.delete(s.id)
         dropped++
         forgetFailures(s.id)
       }
@@ -196,7 +237,22 @@ function forgetFailures(sessionId: string): void {
  */
 export async function flushPendingProgress(): Promise<boolean> {
   if (!getSession()) return false
-  const items = [...state.byId.values()]
+  if (!state.byId.size) return true
+  // Send only what belongs to the account and server that are active now.
+  if (!getMeId()) {
+    try {
+      await getMe()
+    } catch {
+      return false
+    }
+  }
+  const owner = liveOwner()
+  if (!owner) return false
+  noteOwner()
+  const items = [...state.byId.values()].filter((s) => {
+    const o = owners.get(s.id)
+    return o === undefined || o === owner
+  })
   if (!items.length) return true
 
   /** Sessions ABS accepted (or permanently refused) and that can leave the store. */
@@ -261,6 +317,7 @@ export async function flushPendingProgress(): Promise<boolean> {
     const cur = byId.get(sent.id)
     if (cur && cur.updatedAt <= sent.updatedAt) {
       byId.delete(sent.id)
+      owners.delete(sent.id)
       forgetFailures(sent.id)
     }
   }
