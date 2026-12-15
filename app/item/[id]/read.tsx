@@ -434,6 +434,10 @@ function ReaderInner() {
             flow={prefs.layout === 'paged' ? 'paginated' : 'scrolled-doc'}
             onLocationChange={onLocationChange}
             onDisplayError={(reason) => setError(reason)}
+            // Book files are untrusted: never run their scripts or open popups.
+            // The library defaults scripts ON for iOS only.
+            allowScriptedContent={false}
+            allowPopups={false}
           />
         ) : (
           <View style={[styles.fill, styles.center]}>
