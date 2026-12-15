@@ -36,12 +36,14 @@ import {
   getLibrarySeries,
   searchLibrary,
 } from '@/api/abs'
-import { getSession } from '@/api/session'
+import { getSession, currentServerId } from '@/api/session'
+import { getMeId, subscribeMeId } from '@/api/me'
 import {
   saveCatalogItem,
   saveSeriesSkeleton,
   removeCatalogItem,
   backfillFromDownloads,
+  setCatalogHidden,
 } from './offlineCatalog'
 import { subscribeQueue } from './queue'
 import { partsFor, markPartsFailed } from './parts'
@@ -91,6 +93,12 @@ export interface DownloadEntry {
    * that was in flight when we stopped.
    */
   partial?: PartialTrack
+  /**
+   * Who downloaded it: `<server>|<ABS user id>`. Only that account sees and plays
+   * the copy; entries from builds that did not record it are claimed by the
+   * first account that signs in (see regroup).
+   */
+  owner?: string
 }
 
 /** The in-flight track of an interrupted download, and how to continue it. */
@@ -173,6 +181,69 @@ function emit(next: Partial<DownloadsState>): void {
   listeners.forEach((l) => l())
 }
 
+/**
+ * Downloads that belong to another account or server. They stay on disk and in
+ * the saved index, but every reader of `state.byId` (screens, playback, the car)
+ * only ever sees the signed-in account's copies, so a shared or handed-over
+ * phone does not show or play the previous account's books.
+ */
+let hidden = new Map<string, DownloadEntry>()
+/** Last account seen signed in, kept so downloads still show offline on a cold
+ *  start, before /api/me can answer. Cleared on sign-out. */
+let lastOwner: string | null = null
+const LAST_OWNER_KEY = 'hs.downloads.owner.v1'
+
+function liveOwner(): string | null {
+  const session = getSession()
+  const me = getMeId()
+  if (!session || !me) return null
+  return `${currentServerId() ?? session.serverUrl}|${me}`
+}
+
+/** The account downloads are shown for right now, or null when signed out. */
+function viewOwner(): string | null {
+  if (!getSession()) return null
+  return liveOwner() ?? lastOwner
+}
+
+/** Re-split every entry into shown (this account's) and hidden. */
+function regroup(): void {
+  const live = liveOwner()
+  if (live && live !== lastOwner) {
+    lastOwner = live
+    void AsyncStorage.setItem(LAST_OWNER_KEY, live).catch(() => {})
+  }
+  if (!getSession() && lastOwner) {
+    lastOwner = null
+    void AsyncStorage.removeItem(LAST_OWNER_KEY).catch(() => {})
+  }
+  const owner = viewOwner()
+  const shown = new Map<string, DownloadEntry>()
+  const away = new Map<string, DownloadEntry>()
+  let claimed = false
+  for (const map of [state.byId, hidden]) {
+    for (const [id, e0] of map) {
+      let e = e0
+      // Untagged entries predate owners; the first live account claims them.
+      if (!e.owner && live) {
+        e = { ...e, owner: live }
+        claimed = true
+      }
+      if (e.owner && e.owner !== owner) away.set(id, e)
+      else shown.set(id, e)
+    }
+  }
+  const changed =
+    claimed ||
+    shown.size !== state.byId.size ||
+    [...shown.keys()].some((id) => state.byId.get(id) !== shown.get(id))
+  hidden = away
+  setCatalogHidden((id) => hidden.has(id) && !shown.has(id))
+  if (changed) emit({ byId: shown })
+  if (claimed) persist()
+}
+subscribeMeId(regroup)
+
 function persist(): void {
   const payload = {
     // Cap schema marker: v2 payloads mean maxBytes 0 = downloads off and -1 =
@@ -185,7 +256,10 @@ function persist(): void {
     // all, the process died mid-transfer, so that's what it is on next launch.
     // Its completed tracks + partial-track resume token come along, which is
     // what lets a retry continue instead of restarting from zero.
-    items: [...state.byId.values()]
+    items: [
+      ...state.byId.values(),
+      ...[...hidden.values()].filter((e) => !state.byId.has(e.itemId)),
+    ]
       .filter((e) => e.status === 'done' || e.status === 'failed' || e.status === 'downloading')
       .map((e) => (e.status === 'downloading' ? { ...e, status: 'failed' as const } : e)),
   }
@@ -243,6 +317,7 @@ export function offlinePlayBlockedMessage(itemId?: string): string {
 /** Load persisted downloads on app start. */
 export async function hydrateDownloads(): Promise<void> {
   try {
+    lastOwner = (await AsyncStorage.getItem(LAST_OWNER_KEY)) || lastOwner
     const raw = await AsyncStorage.getItem(STORE_KEY)
     if (!raw) return
     const parsed = JSON.parse(raw) as {
@@ -292,8 +367,9 @@ export async function hydrateDownloads(): Promise<void> {
     // Rewrite the index with healed URIs so later saves don't reintroduce the
     // stale container path.
     if (healed) persist()
-    // Reclaim space from folders no entry points at anymore.
+    // Reclaim space from folders no entry points at anymore (every account's).
     void sweepOrphanedDownloads(byId)
+    regroup()
     // Connecting may have beaten this hydrate, in which case its call found
     // nothing to move. The run itself waits for a session.
     migrateOversizedDownloads()
@@ -302,7 +378,7 @@ export async function hydrateDownloads(): Promise<void> {
     // libraryId isn't stored per download; a shared 'offline' placeholder is fine -
     // the Library screen only needs a stable id to mount its list offline.
     void backfillFromDownloads(
-      [...byId.values()].map((e) => ({
+      [...state.byId.values()].map((e) => ({
         id: e.itemId,
         libraryId: 'offline',
         title: e.title,
@@ -318,7 +394,8 @@ export async function hydrateDownloads(): Promise<void> {
 
 function upsert(entry: DownloadEntry): void {
   const byId = new Map(state.byId)
-  byId.set(entry.itemId, entry)
+  const owner = entry.owner ?? state.byId.get(entry.itemId)?.owner ?? viewOwner() ?? undefined
+  byId.set(entry.itemId, owner ? { ...entry, owner } : entry)
   emit({ byId })
 }
 
@@ -937,8 +1014,9 @@ export async function deleteDownload(itemId: string): Promise<void> {
     }
   }
   try {
+    // Another account on this device may hold the same book in the same folder.
     const dir = itemDir(itemId)
-    if (dir.exists) dir.delete()
+    if (dir.exists && !hidden.has(itemId)) dir.delete()
   } catch {
     // ignore fs errors; still drop it from the index
   }
@@ -1397,6 +1475,8 @@ async function sweepOrphanedDownloads(keep: ReadonlyMap<string, DownloadEntry>):
 export function totalBytes(): number {
   let sum = 0
   for (const e of state.byId.values()) sum += e.bytes
+  // Other accounts' copies use the same disk.
+  for (const e of hidden.values()) if (!state.byId.has(e.itemId)) sum += e.bytes
   return sum
 }
 

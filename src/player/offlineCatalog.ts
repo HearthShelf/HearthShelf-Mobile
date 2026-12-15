@@ -101,6 +101,19 @@ function emit(byId: Map<string, CatalogItem>): void {
   listeners.forEach((l) => l())
 }
 
+/** Downloaded books that belong to another account on this device. Their rows
+ *  stay stored but are left out of every browse view. Set by downloads.ts. */
+let isHidden: (itemId: string) => boolean = () => false
+
+export function setCatalogHidden(fn: (itemId: string) => boolean): void {
+  isHidden = fn
+  emit(new Map(state.byId))
+}
+
+function shown(c: CatalogItem): boolean {
+  return !(c.presence === 'downloaded' && isHidden(c.id))
+}
+
 export function getCatalogState(): CatalogState {
   return state
 }
@@ -115,12 +128,12 @@ export function subscribeCatalog(fn: () => void): () => void {
 /** Downloaded books only (drives the library list, Home, author/narrator groups).
  *  Skeleton siblings are excluded - they exist only to complete a series view. */
 export function catalogItems(): CatalogItem[] {
-  return [...state.byId.values()].filter((c) => c.presence === 'downloaded')
+  return [...state.byId.values()].filter((c) => c.presence === 'downloaded' && shown(c))
 }
 
 /** Every catalog row including metadata-only series skeletons (for series views). */
 function allCatalogRows(): CatalogItem[] {
-  return [...state.byId.values()]
+  return [...state.byId.values()].filter(shown)
 }
 
 /** A libraryId to use offline (from the downloaded books), or null if none. Lets
@@ -485,7 +498,7 @@ export function offlineDetailFor(
   audio: OfflineDetailAudio,
 ): ABSLibraryItemDetail | null {
   const c = state.byId.get(itemId)
-  if (!c) return null
+  if (!c || !shown(c)) return null
   const base = catalogToLibraryItem(c)
   const authors = c.author
     ? c.author.split(',').map((name, i) => ({ id: `offline-author-${i}`, name: name.trim() }))
