@@ -1694,7 +1694,7 @@ class HearthShelfAutoService : MediaLibraryService() {
       }.sortedBy { it.startOffset }
     if (streams.isEmpty()) return null
     val startSec = session.optDouble("currentTime", 0.0)
-    val art = "$base/api/items/$itemId/cover?token=$tok"
+    val art = coverUrl(base, tok, itemId, session.optJSONObject("libraryItem")?.optLong("updatedAt", 0L) ?: 0L)
     val title = session.optString("displayTitle", "Audiobook")
     val author = session.optString("displayAuthor", "")
 
@@ -2540,7 +2540,7 @@ class HearthShelfAutoService : MediaLibraryService() {
    *  items lack the audio file ino); the real URL is resolved via a play session
    *  in onAddMediaItems when the car actually selects it. */
   private fun playable(base: String, tok: String, b: Book): MediaItem {
-    val art = "$base/api/items/${b.id}/cover?token=$tok"
+    val art = coverUrl(base, tok, b.id, b.updatedAt)
     return MediaItem.Builder()
       .setMediaId("$PLAY_PREFIX${b.id}")
       .setMediaMetadata(
@@ -2564,8 +2564,21 @@ class HearthShelfAutoService : MediaLibraryService() {
     val author: String,
     // Title with a leading article dropped, for alphabetical sorting. Matches the
     // web/phone library ("The Wandering Inn" sorts under W, not T).
-    val sortKey: String = title
+    val sortKey: String = title,
+    // ABS bumps the item's updatedAt whenever its cover changes.
+    val updatedAt: Long = 0L
   )
+
+  /**
+   * Cover URL for the car. Android Auto caches artwork by URI, so the URL must
+   * change when the cover does: `ts` is the item's updatedAt, which ABS bumps on
+   * every cover upload, change or removal (the same stamp its own web client
+   * uses). Without it the car kept showing an old cover indefinitely.
+   */
+  private fun coverUrl(base: String, tok: String, itemId: String, updatedAt: Long): String {
+    val ts = if (updatedAt > 0) "&ts=$updatedAt" else ""
+    return "$base/api/items/$itemId/cover?token=$tok$ts"
+  }
 
   private fun httpGet(urlStr: String, tok: String): String? {
     return try {
@@ -2772,7 +2785,8 @@ class HearthShelfAutoService : MediaLibraryService() {
           id = id,
           title = title,
           author = meta.optString("authorName", ""),
-          sortKey = meta.optString("titleIgnorePrefix", "").ifEmpty { title }
+          sortKey = meta.optString("titleIgnorePrefix", "").ifEmpty { title },
+          updatedAt = item.optLong("updatedAt", 0L)
         )
       )
     }
