@@ -376,7 +376,8 @@ export interface WidgetNowPlaying {
  */
 export function setAutoNowPlaying(np: WidgetNowPlaying | null): void {
   if (Platform.OS !== 'android') return
-  native?.setNowPlaying(JSON.stringify(np ?? {}))
+  // `at` lets the car service pick the newer of this and its own last-book record.
+  native?.setNowPlaying(JSON.stringify(np ? { ...np, at: Date.now() } : {}))
 }
 
 /**

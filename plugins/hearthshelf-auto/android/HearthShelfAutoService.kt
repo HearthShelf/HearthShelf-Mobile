@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.SessionError
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -317,7 +318,7 @@ class HearthShelfAutoService : MediaLibraryService() {
       loadingItemId = itemId
     }
     submitIo("loadBookIntoCar") {
-      val loaded = resolveBook(itemId)
+      val loaded = resolveBookPatiently(itemId)
       if (loaded == null) {
         Log.e(TAG, "loadBookIntoCar: resolve failed for $itemId")
         // Release the guard so a retry (or a different book) can still load.
@@ -1117,6 +1118,7 @@ class HearthShelfAutoService : MediaLibraryService() {
     if (!force && kotlin.math.abs(sec - lastSyncedSec) < 15.0) return
     val elapsed = kotlin.math.max(0.0, sec - lastSyncedSec)
     lastSyncedSec = sec
+    touchCarBook(sec)
     val offline = playingOffline || absSessionId == null
     val sid = absSessionId
     // Everything past this point is disk or network, and EVERY caller of
@@ -1256,6 +1258,9 @@ class HearthShelfAutoService : MediaLibraryService() {
   // Discover shelves from the JS snapshot.
   private val DISC_SHELF = "disc:"     // disc:<shelfId>      -> books in a Discover shelf
   private val PLAY_PREFIX = "play:"
+  // The one-item tree Android Auto asks for (root hint EXTRA_RECENT) to show the
+  // last book on its home screen before the app is opened.
+  private val RECENT_ROOT = "recent"
   // Offline (downloaded-books) tree. Distinct ids from the online nodes so the
   // two trees can't be confused in the car's browse cache.
   private val OFF_ALL = "off:all"         // every downloaded book, A-Z
@@ -1444,6 +1449,13 @@ class HearthShelfAutoService : MediaLibraryService() {
       browser: MediaSession.ControllerInfo,
       params: LibraryParams?
     ): ListenableFuture<LibraryResult<MediaItem>> {
+      if (params?.isRecent == true) {
+        // Android Auto / System UI asking what to offer before the app opens.
+        if (lastBook() == null) {
+          return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED))
+        }
+        return Futures.immediateFuture(LibraryResult.ofItem(browsable(RECENT_ROOT, "Recent"), params))
+      }
       return Futures.immediateFuture(LibraryResult.ofItem(browsable(ROOT, "HearthShelf"), params))
     }
 
@@ -1455,6 +1467,11 @@ class HearthShelfAutoService : MediaLibraryService() {
       pageSize: Int,
       params: LibraryParams?
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+      if (parentId == RECENT_ROOT) {
+        val last = lastBook()
+        val kids = if (last == null) ImmutableList.of() else ImmutableList.of(resumeItem(last))
+        return Futures.immediateFuture(LibraryResult.ofItemList(kids, params))
+      }
       // Return the future itself - never .get() here. This callback runs on the
       // main thread and childrenOf() is network-backed.
       return io.submit<LibraryResult<ImmutableList<MediaItem>>> {
@@ -1504,26 +1521,58 @@ class HearthShelfAutoService : MediaLibraryService() {
       startIndex: Int,
       startPositionMs: Long
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-      // Returned directly (no .get()): resolveBookItem opens an ABS play session,
+      val first = mediaItems.firstOrNull()
+        ?: return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs))
+      val id = first.mediaId.removePrefix(PLAY_PREFIX)
+      // Already loaded (a reconnect, or the resume card for the paused book):
+      // carry on from where it is, no network needed.
+      loadedItemsFor(id)?.let {
+        Log.i(TAG, "onSetMediaItems $id already loaded; resuming in place")
+        return Futures.immediateFuture(it)
+      }
+      // Returned directly (no .get()): resolving opens an ABS play session,
       // and blocking the main thread on it is an ANR on a slow network.
       return io.submit<MediaSession.MediaItemsWithStartPosition> {
         // Resolve the FIRST selected book (one continuous stream online, one item
         // per track file when playing a download offline). Extra selected items
         // are ignored - the car sends one book at a time.
-        val first = mediaItems.firstOrNull()
-        if (first != null) {
-          val id = first.mediaId.removePrefix(PLAY_PREFIX)
-          val loaded = resolveBook(id)
-          if (loaded != null) {
-            // Start AT the saved position (split into window + offset for a
-            // multi-file download) so prepare begins there rather than at 0.
-            val (idx, offsetMs) = windowFor(loaded.startMs)
-            return@submit MediaSession.MediaItemsWithStartPosition(
-              loaded.items.toMutableList(), idx, offsetMs,
-            )
-          }
-        }
-        MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+        val loaded = resolveBookPatiently(id)
+          // The browse item has no stream, so handing it back could only fail
+          // later with a vaguer error. Fail here instead.
+          ?: throw IllegalStateException("could not load $id")
+        // Start AT the saved position (split into window + offset for a
+        // multi-file download) so prepare begins there rather than at 0.
+        val (idx, offsetMs) = windowFor(loaded.startMs)
+        MediaSession.MediaItemsWithStartPosition(loaded.items.toMutableList(), idx, offsetMs)
+      }
+    }
+
+    /**
+     * Plugging in (or a media button with nothing loaded) asks what to resume.
+     * `isForPlayback == false` is only for showing it (Android Auto's home card,
+     * the system media controls): describe the book without touching the
+     * network. `true` means play it now.
+     */
+    override fun onPlaybackResumption(
+      mediaSession: MediaSession,
+      controller: MediaSession.ControllerInfo,
+      isForPlayback: Boolean
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+      val last = lastBook()
+        ?: return Futures.immediateFailedFuture(UnsupportedOperationException("nothing to resume"))
+      Log.i(TAG, "onPlaybackResumption item=${last.itemId} forPlayback=$isForPlayback from=${controller.packageName}")
+      loadedItemsFor(last.itemId)?.let { return Futures.immediateFuture(it) }
+      val posMs = (last.positionSec * 1000).toLong().coerceAtLeast(0)
+      if (!isForPlayback) {
+        return Futures.immediateFuture(
+          MediaSession.MediaItemsWithStartPosition(listOf(resumeItem(last)), 0, posMs),
+        )
+      }
+      return io.submit<MediaSession.MediaItemsWithStartPosition> {
+        val loaded = resolveBookPatiently(last.itemId)
+          ?: throw IllegalStateException("could not resume ${last.itemId}")
+        val (idx, offsetMs) = windowFor(loaded.startMs)
+        MediaSession.MediaItemsWithStartPosition(loaded.items.toMutableList(), idx, offsetMs)
       }
     }
 
@@ -1731,6 +1780,7 @@ class HearthShelfAutoService : MediaLibraryService() {
     bookAuthor = author
     artUri = art
     shownChapterIdx = -1
+    rememberCarBook(itemId, title, author, "", startSec)
 
     val parsed = parseChapters(session.optJSONArray("chapters"))
     // Fall back to a single full-book chapter when the book has none, so the
@@ -2415,6 +2465,160 @@ class HearthShelfAutoService : MediaLibraryService() {
    * expired) otherwise leaves the car with a blank browse tree while the books are
    * sitting on the phone.
    */
+  // ---- Resuming the last book ----
+  //
+  // Plugging in should put the last book straight back in front of the driver:
+  // Android Auto's home card with a play button, and playback that starts on the
+  // first tap. Android Auto gets both from onPlaybackResumption (and, on older
+  // hosts, the EXTRA_RECENT root). Without them it showed "Tap to open
+  // HearthShelf", and a reconnect that raced the phone's network handed the car
+  // an unplayable item ("Could not load your selection").
+
+  private val CAR_LAST_BOOK = "carLastBook"
+
+  /** Give up waiting for the network / retrying the play session after this. */
+  private val RESOLVE_PATIENCE_MS = 15_000L
+
+  private data class LastBook(
+    val itemId: String,
+    val title: String,
+    val author: String,
+    val cover: String,
+    val positionSec: Double,
+    val at: Long,
+  )
+
+  /** Remember the book the car loaded, so it can be resumed after this process
+   *  dies (the phone's own "nowPlaying" record is only written while the app's
+   *  JS is running). `cover` is kept only when it is a downloaded file. */
+  private fun rememberCarBook(itemId: String, title: String, author: String, cover: String, positionSec: Double) {
+    val json = JSONObject()
+      .put("itemId", itemId)
+      .put("title", title)
+      .put("author", author)
+      .put("cover", if (cover.startsWith("file://")) cover else "")
+      .put("position", positionSec)
+      .put("at", System.currentTimeMillis())
+      .toString()
+    submitIo("rememberCarBook") { prefs.edit().putString(CAR_LAST_BOOK, json).apply() }
+  }
+
+  /** Move the remembered position along with playback (called on each sync). */
+  private fun touchCarBook(positionSec: Double) {
+    val id = currentItemId ?: return
+    submitIo("touchCarBook") {
+      try {
+        val raw = prefs.getString(CAR_LAST_BOOK, null) ?: return@submitIo
+        val o = JSONObject(raw)
+        if (o.optString("itemId") != id) return@submitIo
+        o.put("position", positionSec).put("at", System.currentTimeMillis())
+        prefs.edit().putString(CAR_LAST_BOOK, o.toString()).apply()
+      } catch (_: Exception) {
+        // A bad record only costs the resume card its position.
+      }
+    }
+  }
+
+  private fun parseLastBook(raw: String?): LastBook? {
+    if (raw.isNullOrEmpty()) return null
+    return try {
+      val o = JSONObject(raw)
+      val id = o.optString("itemId")
+      val title = o.optString("title")
+      if (id.isEmpty() || title.isEmpty()) null
+      else LastBook(id, title, o.optString("author"), o.optString("cover"), o.optDouble("position", 0.0), o.optLong("at", 0L))
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * The book to offer when the car reconnects: the one loaded in this process,
+   * else whichever of the car's record and the phone's "nowPlaying" record is
+   * newer (the phone may have played something since the last drive).
+   */
+  private fun lastBook(): LastBook? {
+    val loaded = currentItemId
+    if (loaded != null && bookTitle.isNotEmpty() && (rawPlayer?.mediaItemCount ?: 0) > 0) {
+      return LastBook(loaded, bookTitle, bookAuthor, artUri, lastSyncedSec, System.currentTimeMillis())
+    }
+    val car = parseLastBook(prefs.getString(CAR_LAST_BOOK, null))
+    val phone = parseLastBook(prefs.getString("nowPlaying", null))
+    return when {
+      car == null -> phone
+      phone == null -> car
+      phone.at >= car.at -> phone
+      else -> car
+    }
+  }
+
+  /** A playable item that only describes the book (no stream yet): enough for
+   *  the car's resume card. Playing it goes through onSetMediaItems. */
+  private fun resumeItem(b: LastBook): MediaItem {
+    val base = serverUrl
+    val tok = token
+    val art = when {
+      b.cover.isNotEmpty() -> b.cover
+      base != null && tok != null -> coverUrl(base, tok, b.itemId, 0L)
+      else -> ""
+    }
+    val meta = MediaMetadata.Builder()
+      .setTitle(b.title)
+      .setArtist(b.author)
+      .setIsBrowsable(false)
+      .setIsPlayable(true)
+      .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+    if (art.isNotEmpty()) meta.setArtworkUri(Uri.parse(art))
+    return MediaItem.Builder().setMediaId("$PLAY_PREFIX${b.itemId}").setMediaMetadata(meta.build()).build()
+  }
+
+  /**
+   * The player's current items when it already holds `rawId`, so a reconnect
+   * that asks for the book that is loaded picks up where it is instead of
+   * opening a new play session (the network may not be back yet). Main thread.
+   */
+  private fun loadedItemsFor(rawId: String): MediaSession.MediaItemsWithStartPosition? {
+    val p = rawPlayer ?: return null
+    if (rawId.contains('/')) return null // podcast episodes: always resolve
+    if (currentItemId != rawId || p.mediaItemCount == 0) return null
+    if (p.playerError != null) return null // a failed load: resolve it again
+    val items = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+    return MediaSession.MediaItemsWithStartPosition(items, p.currentMediaItemIndex, p.currentPosition)
+  }
+
+  /**
+   * resolveBook, but patient: right after the phone reconnects (leaving a shop's
+   * Wi-Fi, a tunnel, a cold start) the network is often not usable for a few
+   * seconds, and one failed play session used to be final. Waits for a usable
+   * network (unless a downloaded copy can play right away), then retries the
+   * play session a few times. Runs on io.
+   */
+  private fun resolveBookPatiently(rawId: String): LoadedBook? {
+    val itemId = rawId.substringBefore('/')
+    val deadline = System.currentTimeMillis() + RESOLVE_PATIENCE_MS
+    val downloaded = offlineBook(itemId) != null
+    var attempt = 0
+    while (true) {
+      val signedIn = serverUrl != null && token != null
+      if (signedIn && !downloaded && !networkUp() && System.currentTimeMillis() < deadline) {
+        Thread.sleep(500)
+        continue
+      }
+      resolveBook(rawId)?.let {
+        if (attempt > 0) Log.i(TAG, "resolved $rawId after ${attempt + 1} tries")
+        return it
+      }
+      attempt++
+      val left = deadline - System.currentTimeMillis()
+      if (attempt >= 4 || left <= 0) {
+        Log.e(TAG, "could not resolve $rawId after $attempt tries")
+        HearthShelfAutoModule.emitCarTrace("could not resolve $rawId after $attempt tries")
+        return null
+      }
+      Thread.sleep(minOf(1500L * attempt, left))
+    }
+  }
+
   private fun childrenOf(parentId: String): ImmutableList<MediaItem> {
     if (offlineMode()) return offlineChildrenOf(parentId)
     val base = serverUrl ?: return offlineChildrenOf(parentId)
@@ -3137,6 +3341,7 @@ class HearthShelfAutoService : MediaLibraryService() {
     bookTitle = b.title
     bookAuthor = b.author
     artUri = b.cover
+    rememberCarBook(itemId, b.title, b.author, b.cover, b.position)
     val usable = normalizeChapters(b.chapters, absDurationSec)
     chapters = if (usable.isNotEmpty()) usable
       else listOf(Chapter(b.title, 0.0, absDurationSec.coerceAtLeast(0.0)))
