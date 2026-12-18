@@ -177,6 +177,7 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
     carActive,
     buffering,
     returnPosition,
+    undoPosition,
   } = useSyncExternalStore(subscribe, getState)
   const queue = useSyncExternalStore(subscribeQueue, getQueueState)
   const settings = useSyncExternalStore(subscribeSettings, getSettingsState)
@@ -1144,8 +1145,13 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
                     style={styles.bookmarkBtn}
                   />
                 )}
-                {!immersive && returnPosition !== null && (
-                  <ReturnPositionPill position={returnPosition} />
+                {!immersive && undoPosition !== null ? (
+                  <ReturnPositionPill key="undo" kind="undo" position={undoPosition} />
+                ) : (
+                  !immersive &&
+                  returnPosition !== null && (
+                    <ReturnPositionPill key="furthest" position={returnPosition} />
+                  )
                 )}
                 {/* Zoom lives in the cover's top-left corner now that a tap no
                     longer opens the lightbox. It goes away with the artwork -

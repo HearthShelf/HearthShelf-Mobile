@@ -113,6 +113,9 @@ export interface PlayerState {
   /** The live spot before a large backwards jump. Kept separately so progress
    *  ticks at the older position cannot erase the one-tap return target. */
   returnPosition: number | null
+  /** The spot before a large forward jump, offered for a few seconds as
+   *  "Undo jump" (a mis-tap on the scrubber or a chapter row). */
+  undoPosition: number | null
   /** Active sleep timer, or null. */
   sleepTimer: SleepTimer
   sleepBehavior: SleepBehavior
@@ -134,6 +137,7 @@ let state: PlayerState = {
   position: 0,
   seekTo: null,
   returnPosition: null,
+  undoPosition: null,
   sleepTimer: null,
   sleepBehavior: { rewindSec: 30, chapterBarrier: true, fade: true, fadeLen: 20 },
   rate: 1,
@@ -424,6 +428,7 @@ export function loadTrack(track: NowPlaying, autoPlay = true): void {
     // progress tick syncs 0 back over the real position (resetting progress).
     seekTo: track.startPosition > 0 ? track.startPosition : null,
     returnPosition: null,
+    undoPosition: null,
     rate: startRateFor(track.itemId, track.libraryId),
     sleepBehavior: {
       rewindSec: s.sleepRewindSec,
@@ -626,6 +631,7 @@ export function mirrorCarTrack(track: NowPlaying, isPlaying = true): void {
     carActive: true,
     seekTo: null,
     returnPosition: null,
+    undoPosition: null,
   })
 }
 
@@ -783,7 +789,10 @@ export function requestSeek(seconds: number): void {
   const from = state.position
   seekGeneration += 1
   regressionRestores = 0
-  set({ seekTo: target, position: target, returnPosition })
+  const undoPosition = target - from >= RETURN_JUMP_MIN_SEC ? from : null
+  set({ seekTo: target, position: target, returnPosition, undoPosition })
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = undoPosition === null ? null : setTimeout(dismissUndoJump, UNDO_JUMP_MS)
   // Hold native progress ticks until the engine reports back near this target,
   // so an in-flight seek can't be rolled back by a tick describing the old spot
   // (and a rapid second skip measures from where the first one put us).
@@ -802,6 +811,26 @@ export function requestSeek(seconds: number): void {
   // listened-time: mark sync dirty so the header icon goes orange and a tap can
   // push this spot. syncState is a leaf store (no deps back into here).
   syncStateSeeked(target)
+}
+
+/** How long "Undo jump" stays offered after a large forward jump. */
+const UNDO_JUMP_MS = 8000
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Go back to where playback was before the last large forward jump. */
+export function undoJump(): void {
+  const target = state.undoPosition
+  if (target === null) return
+  breadcrumb('player', `undo jump -> ${Math.round(target)}s`)
+  requestSeek(target)
+  dismissUndoJump()
+}
+
+export function dismissUndoJump(): void {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = null
+  if (state.undoPosition === null) return
+  set({ undoPosition: null })
 }
 
 /** Return from a large backwards seek to the live spot that preceded it. */
@@ -1420,6 +1449,7 @@ export function clearTrack(): void {
     position: 0,
     seekTo: null,
     returnPosition: null,
+    undoPosition: null,
     sleepTimer: null,
     rate: 1,
     volume: 1,

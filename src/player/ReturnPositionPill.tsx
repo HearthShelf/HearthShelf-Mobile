@@ -7,6 +7,9 @@
  * back to - falling asleep with no sleep timer running leaves it hours ahead of
  * anything actually heard. Swiping the pill away makes the current spot the
  * furthest one again.
+ *
+ * The same pill, as "Undo jump", follows a large FORWARD jump for a few seconds
+ * so a mis-tap on the scrubber or a chapter row is one tap to take back.
  */
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
@@ -26,13 +29,21 @@ import { useTheme } from '@/ui/ThemeProvider'
 import { haptics } from '@/ui/haptics'
 import { DUR, POP_SPRING, useReducedMotion } from '@/ui/motion'
 import { radius, spacing, withAlpha } from '@/ui/theme'
-import { dismissReturnPosition, jumpToReturnPosition } from './store'
+import { dismissReturnPosition, dismissUndoJump, jumpToReturnPosition, undoJump } from './store'
 
 /** How far the pill must travel (or how hard it must be flung) to be dismissed. */
 const DISMISS_PX = 72
 const DISMISS_VELOCITY = 600
 
-export function ReturnPositionPill({ position }: { position: number }) {
+export function ReturnPositionPill({
+  position,
+  kind = 'furthest',
+}: {
+  position: number
+  kind?: 'furthest' | 'undo'
+}) {
+  const undo = kind === 'undo'
+  const onDismiss = undo ? dismissUndoJump : dismissReturnPosition
   const { colors } = useTheme()
   const reduceMotion = useReducedMotion()
   const x = useSharedValue(0)
@@ -40,13 +51,13 @@ export function ReturnPositionPill({ position }: { position: number }) {
   const dismiss = (direction: -1 | 1) => {
     haptics.select()
     if (reduceMotion) {
-      dismissReturnPosition()
+      onDismiss()
       return
     }
     // Let the pill finish leaving the screen before it unmounts, so the swipe
     // reads as throwing it away rather than as a tap that made it vanish.
     x.value = withTiming(direction * 400, { duration: DUR.fast })
-    setTimeout(dismissReturnPosition, DUR.fast)
+    setTimeout(onDismiss, DUR.fast)
   }
 
   // Horizontal-only: the player's own vertical pans (immersive lift, drag
@@ -80,14 +91,22 @@ export function ReturnPositionPill({ position }: { position: number }) {
       >
         <Touchable
           style={styles.tap}
-          onPress={jumpToReturnPosition}
+          onPress={undo ? undoJump : jumpToReturnPosition}
           accessibilityRole="button"
-          accessibilityLabel={`Jump to furthest position, ${formatTimestamp(position)}`}
-          accessibilityHint="Swipe the pill sideways to forget the furthest position"
+          accessibilityLabel={
+            undo
+              ? `Undo jump, back to ${formatTimestamp(position)}`
+              : `Jump to furthest position, ${formatTimestamp(position)}`
+          }
+          accessibilityHint={
+            undo
+              ? 'Swipe the pill sideways to hide it'
+              : 'Swipe the pill sideways to forget the furthest position'
+          }
         >
           <Icon name={icons.recent} size={15} color="#fff" />
           <AppText variant="caption" color="#fff" style={{ fontWeight: '700' }}>
-            Jump to furthest
+            {undo ? `Undo jump (back to ${formatTimestamp(position)})` : 'Jump to furthest'}
           </AppText>
         </Touchable>
       </Animated.View>
