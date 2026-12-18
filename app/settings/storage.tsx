@@ -22,6 +22,8 @@ import {
   type DownloadEntry,
 } from '@/player/downloads'
 import { getSettingsState, subscribeSettings, setSetting } from '@/store/settings'
+import { getProgressState, isFinished, progressFor, subscribeProgress } from '@/store/progress'
+import { getTrackId } from '@/player/store'
 import {
   SettingsPanel,
   SettingsGroup,
@@ -44,6 +46,10 @@ import { useColors } from '@/ui/ThemeProvider'
 const GB = 1024 * 1024 * 1024
 /** Top slider position - means "Any Available" (no cap), not a literal GB count. */
 const CAP_MAX_GB = 64
+
+/** A started book untouched this long counts as old for "Free up space". */
+const IDLE_DAYS = 90
+const DAY_MS = 24 * 60 * 60 * 1000
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB'
@@ -77,6 +83,8 @@ export default function StorageScreen() {
   const { byId, maxBytes, auto } = useSyncExternalStore(subscribeDownloads, getDownloadsState)
   const { removeDownloadOnFinish } = useSyncExternalStore(subscribeSettings, getSettingsState)
   const offline = useIsOffline()
+  // Re-render when progress changes: what counts as finished or idle follows it.
+  useSyncExternalStore(subscribeProgress, getProgressState)
 
   const entries = [...byId.values()]
   const active = entries.filter((e) => e.status === 'downloading' || e.status === 'queued')
@@ -92,6 +100,30 @@ export default function StorageScreen() {
         ? Math.min(CAP_MAX_GB - 1, Math.round((maxBytes / GB) * 10) / 10)
         : 0
   const disk = diskSpace()
+
+  // Free up space. The loaded book is never offered: it may be mid-listen.
+  const loadedId = getTrackId()
+  const idleBefore = Date.now() - IDLE_DAYS * DAY_MS
+  const finishedDone = done.filter((e) => e.itemId !== loadedId && isFinished(e.itemId))
+  const idleDone = done.filter((e) => {
+    if (e.itemId === loadedId || isFinished(e.itemId)) return false
+    // Never played: likely queued up on purpose, so not "old".
+    const last = progressFor(e.itemId)?.lastUpdate
+    return typeof last === 'number' && last > 0 && last < idleBefore
+  })
+  const sizeOf = (list: DownloadEntry[]) => list.reduce((n, e) => n + (e.bytes || 0), 0)
+  const removeMany = async (list: DownloadEntry[], what: string) => {
+    if (list.length === 0) return
+    haptics.select()
+    const ok = await confirm({
+      title: `Remove ${list.length} ${list.length === 1 ? 'download' : 'downloads'}?`,
+      message: `${what} Frees ${formatBytes(sizeOf(list))}. Your progress stays on the server.`,
+      confirmLabel: 'Remove',
+    })
+    if (!ok) return
+    for (const e of list) await deleteDownload(e.itemId)
+    showToast(`Freed ${formatBytes(sizeOf(list))}`)
+  }
 
   // Delete immediately with an Undo toast (no blocking Alert - D-FINISH). Undo
   // re-downloads the same book; the file is re-fetched if it was already purged.
@@ -220,6 +252,38 @@ export default function StorageScreen() {
           last
         />
       </SettingsGroup>
+
+      {finishedDone.length > 0 || idleDone.length > 0 ? (
+        <>
+          <SettingsLabel>Free up space</SettingsLabel>
+          <SettingsGroup>
+            <SettingsRow
+              icon="check-circle"
+              title="Remove finished books"
+              desc={
+                finishedDone.length > 0
+                  ? `${finishedDone.length} finished, including on other devices - ${formatBytes(sizeOf(finishedDone))}.`
+                  : 'Nothing finished is downloaded.'
+              }
+              onPress={
+                finishedDone.length > 0
+                  ? () => void removeMany(finishedDone, 'These books are finished.')
+                  : undefined
+              }
+              last={idleDone.length === 0}
+            />
+            {idleDone.length > 0 && (
+              <SettingsRow
+                icon="schedule"
+                title={`Remove books not played in ${IDLE_DAYS / 30} months`}
+                desc={`${idleDone.length} ${idleDone.length === 1 ? 'book' : 'books'} - ${formatBytes(sizeOf(idleDone))}.`}
+                onPress={() => void removeMany(idleDone, `Not played in ${IDLE_DAYS / 30} months.`)}
+                last
+              />
+            )}
+          </SettingsGroup>
+        </>
+      ) : null}
 
       {active.length > 0 ? (
         <>
