@@ -23,6 +23,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -2124,6 +2125,223 @@ class HearthShelfAutoService : MediaLibraryService() {
         .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
         .build()
+
+    // ---- The chapter list as the car's queue ----
+    //
+    // The book plays as one continuous item (or one item per downloaded file),
+    // so the queue the car builds from the player's timeline showed a single
+    // entry. Present one queue entry per chapter instead, the way audiobook
+    // apps list chapters: every chapter, the current one marked, and tapping
+    // any entry jumps there. Only the numbers the session reads are
+    // translated; the wrapped player keeps its real items untouched.
+
+    @Volatile private var cachedTimeline: ChapterTimeline? = null
+    private val chapterListeners = HashMap<Player.Listener, Player.Listener>()
+
+    /** True when there is a book with chapters to list. */
+    private fun virtual(): Boolean =
+      chapters.isNotEmpty() && !wrappedPlayer.currentTimeline.isEmpty
+
+    private fun chapterTimeline(): ChapterTimeline {
+      val chs = chapters
+      val bookId = wrappedPlayer.currentMediaItem?.mediaId ?: MediaItem.DEFAULT_MEDIA_ID
+      cachedTimeline?.let { if (it.chapters === chs && it.bookId == bookId) return it }
+      val items = chs.mapIndexed { i, ch ->
+        MediaItem.Builder()
+          .setMediaId(bookId)
+          .setMediaMetadata(
+            MediaMetadata.Builder()
+              .setTitle(ch.title.ifBlank { "Chapter ${i + 1}" })
+              .setArtist(formatChapterLength(ch.end - ch.start))
+              .setAlbumTitle(bookTitle)
+              .apply { if (artUri.isNotEmpty()) setArtworkUri(android.net.Uri.parse(artUri)) }
+              .setIsBrowsable(false)
+              .setIsPlayable(true)
+              .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+              .build()
+          )
+          .build()
+      }
+      return ChapterTimeline(chs, bookId, items).also { cachedTimeline = it }
+    }
+
+    private fun chapterIdx(): Int = chapterIndexAt(absMs() / 1000.0).coerceAtLeast(0)
+
+    override fun getCurrentTimeline(): Timeline =
+      if (virtual()) chapterTimeline() else super.getCurrentTimeline()
+    override fun getCurrentMediaItemIndex(): Int =
+      if (virtual()) chapterIdx() else super.getCurrentMediaItemIndex()
+    override fun getCurrentPeriodIndex(): Int =
+      if (virtual()) chapterIdx() else super.getCurrentPeriodIndex()
+    override fun getMediaItemCount(): Int =
+      if (virtual()) chapters.size else super.getMediaItemCount()
+    override fun getMediaItemAt(index: Int): MediaItem =
+      if (virtual()) chapterTimeline().items[index] else super.getMediaItemAt(index)
+    override fun getCurrentMediaItem(): MediaItem? =
+      if (virtual()) chapterTimeline().items.getOrNull(chapterIdx()) else super.getCurrentMediaItem()
+    override fun getNextMediaItemIndex(): Int {
+      if (!virtual()) return super.getNextMediaItemIndex()
+      val next = chapterIdx() + 1
+      return if (next < chapters.size) next else C.INDEX_UNSET
+    }
+    override fun getPreviousMediaItemIndex(): Int {
+      if (!virtual()) return super.getPreviousMediaItemIndex()
+      val prev = chapterIdx() - 1
+      return if (prev >= 0) prev else C.INDEX_UNSET
+    }
+    override fun hasNextMediaItem(): Boolean = nextMediaItemIndex != C.INDEX_UNSET
+    override fun hasPreviousMediaItem(): Boolean = previousMediaItemIndex != C.INDEX_UNSET
+
+    /** Tapping a queue entry lands here (seekToDefaultPosition(index)). */
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+      val ch = chapters.getOrNull(mediaItemIndex)
+      if (!virtual() || ch == null) return super.seekTo(mediaItemIndex, positionMs)
+      val offset = if (positionMs == C.TIME_UNSET) 0L else positionMs.coerceAtLeast(0)
+      seekToAbsolute(wrappedPlayer, (ch.start * 1000).toLong() + offset)
+    }
+    override fun seekToDefaultPosition(mediaItemIndex: Int) = seekTo(mediaItemIndex, 0L)
+    override fun seekToDefaultPosition() {
+      if (!virtual()) return super.seekToDefaultPosition()
+      seekTo(chapterIdx(), 0L)
+    }
+
+    // The session builds its queue and "now playing" index from listener
+    // callbacks too, which carry the wrapped player's own timeline and
+    // positions; translate those so they agree with the overrides above.
+    override fun addListener(listener: Player.Listener) {
+      val wrapped = synchronized(chapterListeners) {
+        chapterListeners.getOrPut(listener) { ChapterListener(listener) }
+      }
+      super.addListener(wrapped)
+    }
+    override fun removeListener(listener: Player.Listener) {
+      val wrapped = synchronized(chapterListeners) { chapterListeners.remove(listener) }
+      super.removeListener(wrapped ?: listener)
+    }
+
+    /** A wrapped-player position (window index + window-relative ms) as a
+     *  chapter queue position. */
+    private fun toChapterPosition(info: Player.PositionInfo): Player.PositionInfo {
+      if (!virtual()) return info
+      val base = trackOffsets.getOrNull(info.mediaItemIndex) ?: 0.0
+      val abs = (base * 1000).toLong() + info.positionMs
+      val idx = chapterIndexAt(abs / 1000.0).coerceAtLeast(0)
+      val start = ((chapters.getOrNull(idx)?.start ?: 0.0) * 1000).toLong()
+      val tl = chapterTimeline()
+      val rel = (abs - start).coerceAtLeast(0)
+      return Player.PositionInfo(
+        tl.windowUid(idx), idx, tl.items.getOrNull(idx), tl.windowUid(idx), idx,
+        rel, rel, C.INDEX_UNSET, C.INDEX_UNSET
+      )
+    }
+
+    /** Kotlin's `by` delegation skips Java default methods, and every Player.Listener
+     *  method is one, so each callback is forwarded by hand. */
+    @Suppress("DEPRECATION")
+    private inner class ChapterListener(private val l: Player.Listener) : Player.Listener {
+      private var lastIdx = -1
+
+      override fun onEvents(player: Player, events: Player.Events) = l.onEvents(player, events)
+      override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = l.onTracksChanged(tracks)
+      override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = l.onMediaMetadataChanged(mediaMetadata)
+      override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) = l.onPlaylistMetadataChanged(mediaMetadata)
+      override fun onIsLoadingChanged(isLoading: Boolean) = l.onIsLoadingChanged(isLoading)
+      override fun onLoadingChanged(isLoading: Boolean) = l.onLoadingChanged(isLoading)
+      override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = l.onAvailableCommandsChanged(availableCommands)
+      override fun onTrackSelectionParametersChanged(parameters: androidx.media3.common.TrackSelectionParameters) = l.onTrackSelectionParametersChanged(parameters)
+      override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) = l.onPlayerStateChanged(playWhenReady, playbackState)
+      override fun onPlaybackStateChanged(playbackState: Int) = l.onPlaybackStateChanged(playbackState)
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = l.onPlayWhenReadyChanged(playWhenReady, reason)
+      override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = l.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+      override fun onIsPlayingChanged(isPlaying: Boolean) = l.onIsPlayingChanged(isPlaying)
+      override fun onRepeatModeChanged(repeatMode: Int) = l.onRepeatModeChanged(repeatMode)
+      override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = l.onShuffleModeEnabledChanged(shuffleModeEnabled)
+      override fun onPlayerError(error: androidx.media3.common.PlaybackException) = l.onPlayerError(error)
+      override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) = l.onPlayerErrorChanged(error)
+      override fun onPositionDiscontinuity(reason: Int) = l.onPositionDiscontinuity(reason)
+      override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = l.onPlaybackParametersChanged(playbackParameters)
+      override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) = l.onSeekBackIncrementChanged(seekBackIncrementMs)
+      override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) = l.onSeekForwardIncrementChanged(seekForwardIncrementMs)
+      override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) = l.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs)
+      override fun onAudioSessionIdChanged(audioSessionId: Int) = l.onAudioSessionIdChanged(audioSessionId)
+      override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) = l.onAudioAttributesChanged(audioAttributes)
+      override fun onVolumeChanged(volume: Float) = l.onVolumeChanged(volume)
+      override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) = l.onSkipSilenceEnabledChanged(skipSilenceEnabled)
+      override fun onDeviceInfoChanged(deviceInfo: androidx.media3.common.DeviceInfo) = l.onDeviceInfoChanged(deviceInfo)
+      override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) = l.onDeviceVolumeChanged(volume, muted)
+      override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = l.onVideoSizeChanged(videoSize)
+      override fun onSurfaceSizeChanged(width: Int, height: Int) = l.onSurfaceSizeChanged(width, height)
+      override fun onRenderedFirstFrame() = l.onRenderedFirstFrame()
+      override fun onCues(cues: List<androidx.media3.common.text.Cue>) = l.onCues(cues)
+      override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) = l.onCues(cueGroup)
+      override fun onMetadata(metadata: androidx.media3.common.Metadata) = l.onMetadata(metadata)
+
+      override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        l.onTimelineChanged(currentTimeline, reason)
+        // Crossing into a new chapter rewrites the item's metadata, which is
+        // what arrives here; report it as a move to the next queue entry so
+        // the car highlights the right chapter.
+        if (virtual()) {
+          val idx = chapterIdx()
+          if (lastIdx >= 0 && idx != lastIdx) {
+            l.onMediaItemTransition(currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+          }
+          lastIdx = idx
+        } else {
+          lastIdx = -1
+        }
+      }
+
+      override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (virtual()) lastIdx = chapterIdx()
+        l.onMediaItemTransition(if (virtual()) currentMediaItem else mediaItem, reason)
+      }
+
+      override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int
+      ) {
+        l.onPositionDiscontinuity(toChapterPosition(oldPosition), toChapterPosition(newPosition), reason)
+      }
+    }
+  }
+
+  /** "12:34" or "1:02:03" for a chapter's length in the car's queue. */
+  private fun formatChapterLength(sec: Double): String {
+    val total = sec.coerceAtLeast(0.0).toLong()
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
+  }
+
+  /** One window and one period per chapter; see ChapterForwardingPlayer. */
+  private class ChapterTimeline(
+    val chapters: List<Chapter>,
+    val bookId: String,
+    val items: List<MediaItem>
+  ) : Timeline() {
+    fun windowUid(i: Int): Any = "$bookId#ch$i"
+    private fun durUs(i: Int): Long =
+      chapters.getOrNull(i)?.let { ((it.end - it.start) * 1_000_000).toLong().coerceAtLeast(0) } ?: C.TIME_UNSET
+
+    override fun getWindowCount(): Int = items.size
+    override fun getWindow(windowIndex: Int, window: Timeline.Window, defaultPositionProjectionUs: Long): Timeline.Window =
+      window.set(
+        windowUid(windowIndex), items[windowIndex], null,
+        C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET,
+        /* isSeekable= */ true, /* isDynamic= */ false, null,
+        /* defaultPositionUs= */ 0, durUs(windowIndex), windowIndex, windowIndex, 0
+      )
+    override fun getPeriodCount(): Int = items.size
+    override fun getPeriod(periodIndex: Int, period: Timeline.Period, setIds: Boolean): Timeline.Period =
+      period.set(windowUid(periodIndex), windowUid(periodIndex), periodIndex, durUs(periodIndex), 0)
+    override fun getIndexOfPeriod(uid: Any): Int {
+      for (i in items.indices) if (windowUid(i) == uid) return i
+      return C.INDEX_UNSET
+    }
+    override fun getUidOfPeriod(periodIndex: Int): Any = windowUid(periodIndex)
   }
 
   // ---- Club note-pops (Phase 7) ----
