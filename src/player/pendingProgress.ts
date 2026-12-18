@@ -29,6 +29,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
   ABSRequestError,
+  isServerUnavailable,
   closeSession,
   getMe,
   syncLocalSession,
@@ -263,8 +264,9 @@ export async function flushPendingProgress(): Promise<boolean> {
     await syncLocalSessions(items)
     settled.push(...items)
   } catch (err) {
-    if (!(err instanceof ABSRequestError)) {
-      // Couldn't reach the server. Leave everything pending untouched.
+    if (!(err instanceof ABSRequestError) || isServerUnavailable(err)) {
+      // Couldn't reach ABS (no network, or a proxy answering for an ABS that is
+      // restarting). Leave everything pending untouched.
       return false
     }
     // Server reached and it refused the batch. Reaching it at all still proves it
@@ -279,7 +281,7 @@ export async function flushPendingProgress(): Promise<boolean> {
         settled.push(item)
         forgetFailures(item.id)
       } catch (single) {
-        if (!(single instanceof ABSRequestError)) {
+        if (!(single instanceof ABSRequestError) || isServerUnavailable(single)) {
           // Network dropped partway through the one-at-a-time pass. Stop here and
           // let the next flush retry whatever is left; the ones already accepted
           // are cleared below.

@@ -88,6 +88,27 @@ export class ABSRequestError extends Error {
   }
 }
 
+/**
+ * Did the request fail because ABS itself was unavailable, rather than because
+ * ABS read the request and refused it?
+ *
+ * A reverse proxy keeps answering while the ABS behind it restarts (the AIO
+ * image restarts ABS in place after a crash): 502/503/504 with its own HTML
+ * page, and some proxies 404 every route. Those say nothing about the payload,
+ * so callers that give up on a record after a few refusals must treat them like
+ * an unreachable server and keep the record. ABS's own refusals are plain text
+ * ("Media item not found" comes back as a 500), and a route ABS lacks is
+ * Express's "Cannot POST" page.
+ */
+export function isServerUnavailable(err: unknown): boolean {
+  if (!(err instanceof ABSRequestError)) return false
+  const s = err.status
+  if (s === 502 || s === 503 || s === 504 || s === 408 || s === 429) return true
+  const body = err.detail.trimStart().toLowerCase()
+  if (body.startsWith('<!doctype') || body.startsWith('<html')) return true
+  return s === 404 && !err.detail.includes('Cannot ')
+}
+
 /** How long an ABS call waits before we treat the server as unreachable.
  *
  *  Without this, `fetch` inherits the platform socket timeout (a minute or more

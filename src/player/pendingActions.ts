@@ -42,7 +42,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { AppState } from 'react-native'
 import type { Dismissals, HSSubscription } from '@hearthshelf/core'
-import { ABSRequestError, setItemFinished, resetItemProgress } from '@/api/abs'
+import { ABSRequestError, isServerUnavailable, setItemFinished, resetItemProgress } from '@/api/abs'
 import { addDismissal, removeDismissal } from '@/api/dismissals'
 import {
   createSubscription,
@@ -260,7 +260,8 @@ export function shouldQueueNow(): boolean {
  * the caller rolls back and says so.
  */
 export function isTransportFailure(e: unknown): boolean {
-  if (e instanceof ABSRequestError) return false
+  // A proxy answering for a restarting ABS is an outage, not a refusal.
+  if (e instanceof ABSRequestError) return isServerUnavailable(e)
   if (e instanceof ConnectionError) return e.status == null
   if (e instanceof TypeError) return true
   if (e instanceof Error) {
