@@ -20,6 +20,7 @@ import { parseHHMM } from '@/lib/timeFormat'
 import { haptics } from '@/ui/haptics'
 import { syncStateSeeked, syncStateLeftCar } from './syncState'
 import { pauseAutoPlayback } from './autoBridge'
+import { startRateFor } from './librarySpeed'
 // crashLog imports only expo-file-system, so this stays a leaf dependency and
 // cannot cycle back into the player.
 import { breadcrumb } from '@/lib/crashLog'
@@ -70,6 +71,8 @@ export interface NowPlaying {
   startPosition: number
   /** Chapter marks for in-book navigation; empty for single-file books. */
   chapters: ChapterMark[]
+  /** The book's library, when known (picks its starting speed). */
+  libraryId?: string
 }
 
 /**
@@ -421,7 +424,7 @@ export function loadTrack(track: NowPlaying, autoPlay = true): void {
     // progress tick syncs 0 back over the real position (resetting progress).
     seekTo: track.startPosition > 0 ? track.startPosition : null,
     returnPosition: null,
-    rate: s.defaultSpeed,
+    rate: startRateFor(track.itemId, track.libraryId),
     sleepBehavior: {
       rewindSec: s.sleepRewindSec,
       chapterBarrier: s.chapterBarrier,

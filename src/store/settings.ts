@@ -210,6 +210,8 @@ export interface SettingsState {
   // Playback
   scrubber: ScrubberScope
   defaultSpeed: number
+  /** Starting speed per library, overriding defaultSpeed: { [libraryId]: rate }. */
+  librarySpeeds: Record<string, number>
   /** Rewind on resume, scaled to how long you were paused (see autoRewind.ts). */
   autoRewind: boolean
   skipForward: number
@@ -348,6 +350,7 @@ let state: SettingsState = {
 
   scrubber: 'chapter',
   defaultSpeed: 1,
+  librarySpeeds: {},
   autoRewind: true,
   skipForward: 30,
   skipForwardCustom: 45,

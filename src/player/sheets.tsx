@@ -43,6 +43,7 @@ import { getSettingsState, subscribeSettings } from '@/store/settings'
 import { AppText, Sheet, type SheetRef, Touchable } from '@/ui/primitives'
 import { AppSlider } from '@/ui/AppSlider'
 import { numberChapters } from './chapterNumbering'
+import { libraryForItem, setLibrarySpeed } from './librarySpeed'
 import { SpringPressable } from '@/ui/motion'
 import { haptics } from '@/ui/haptics'
 import { showToast } from '@/ui/Toast'
@@ -405,7 +406,11 @@ export const SpeedSheet = forwardRef<SheetHandle>(function SpeedSheet(_props, re
   const sheetRef = useSheetHandle(ref)
   const { colors, shadow } = useTheme()
   const styles = useMemo(() => makeStyles(colors, shadow), [colors, shadow])
-  const { rate } = useSyncExternalStore(subscribe, getState)
+  const { rate, nowPlaying } = useSyncExternalStore(subscribe, getState)
+  const { librarySpeeds } = useSyncExternalStore(subscribeSettings, getSettingsState)
+  const libraryId = nowPlaying?.libraryId ?? libraryForItem(nowPlaying?.itemId)
+  const libraryRate = libraryId ? librarySpeeds[libraryId] : undefined
+  const isLibraryRate = libraryRate != null && Math.abs(libraryRate - rate) < 0.025
 
   return (
     <Sheet ref={sheetRef} kicker="Playback speed">
@@ -446,6 +451,33 @@ export const SpeedSheet = forwardRef<SheetHandle>(function SpeedSheet(_props, re
           <Icon name={icons.retry} size={16} color={colors.textMuted} />
           <AppText variant="label" color={colors.textMuted}>
             Reset 1x
+          </AppText>
+        </Touchable>
+      ) : null}
+      {/* Per-library starting speed: new books in this library start here. */}
+      {libraryId ? (
+        <Touchable
+          style={styles.resetSpeed}
+          onPress={() => {
+            haptics.select()
+            if (isLibraryRate) {
+              setLibrarySpeed(libraryId, null)
+              showToast('Books in this library start at your default speed again')
+            } else {
+              setLibrarySpeed(libraryId, rate)
+              showToast(`Books in this library will start at ${speedLabel(rate)}`)
+            }
+          }}
+        >
+          <Icon
+            name={isLibraryRate ? icons.check : icons.library}
+            size={16}
+            color={isLibraryRate ? colors.accent : colors.textMuted}
+          />
+          <AppText variant="label" color={isLibraryRate ? colors.accent : colors.textMuted}>
+            {isLibraryRate
+              ? `Starting speed for this library (tap to clear)`
+              : `Start every book in this library at ${speedLabel(rate)}`}
           </AppText>
         </Touchable>
       ) : null}

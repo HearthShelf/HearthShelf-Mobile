@@ -46,6 +46,7 @@ import {
   type ChapterMark,
   type PlayTrack,
 } from './store'
+import { rememberItemLibrary } from './librarySpeed'
 import {
   localSourceFor,
   applyAutoDownloads,
@@ -628,7 +629,9 @@ export async function playItemById(
     // Server parts carry none of their own, so these are the book's chapters on
     // the book timeline whatever the source.
     chapters: sanitizeChapters(session.chapters ?? [], session.duration),
+    libraryId: session.libraryId,
   }
+  rememberItemLibrary(itemId, session.libraryId)
   if (source === 'parts') prepareStartPart(itemId, parts!, startAt)
   loadTrack(np, autoPlay)
   breadcrumb(
