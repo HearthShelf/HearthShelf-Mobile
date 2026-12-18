@@ -1,0 +1,47 @@
+name: iOS build check
+
+# Compiles the iOS app for the simulator (no signing, no upload) on a chosen
+# Xcode, to prove a toolchain move before the tag-only Release workflow uses it.
+on:
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: Xcode app to select (under /Applications)
+        default: Xcode_27.2.app
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "/Applications/${{ inputs.xcode }}"
+          xcodebuild -version
+
+      - run: npm ci
+
+      - name: Prebuild iOS project
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods
+        run: cd ios && pod install
+
+      - name: Build for the simulator
+        env:
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/HearthShelf.xcworkspace -scheme HearthShelf \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 200
