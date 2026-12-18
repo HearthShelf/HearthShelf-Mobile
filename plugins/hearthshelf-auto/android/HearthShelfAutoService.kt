@@ -683,6 +683,8 @@ class HearthShelfAutoService : MediaLibraryService() {
       .setMediaSourceFactory(partsAwareMediaSourceFactory(this))
       .build()
     rawPlayer = player
+    VolumeBoost.attach(player)
+    submitIo("volumeBoost") { VolumeBoost.loadFrom(prefs) }
 
     // Apply the resume position once the freshly-loaded item is ready, and report
     // progress back to ABS so the car doesn't reset the book to the start. Sync
@@ -1225,6 +1227,7 @@ class HearthShelfAutoService : MediaLibraryService() {
     // awaitFinal: the offline bank must complete before this process can go away.
     rawPlayer?.let { val abs = absolutePositionMs(it); if (abs > 0) syncProgress(abs, force = true, awaitFinal = true) }
     releasing = true
+    rawPlayer?.let { VolumeBoost.detach(it) }
     session?.run {
       player.release()
       release()

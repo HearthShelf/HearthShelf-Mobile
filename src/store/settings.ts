@@ -243,6 +243,8 @@ export interface SettingsState {
   carMode: CarMode
   /** Keep the screen awake while playing on the player, or only in Focus view. */
   keepScreenOn: KeepScreenOn
+  /** Loudness boost in dB for quiet books (0 = off). Android players only. */
+  volumeBoost: number
 
   // Sleep timer defaults (seed player/store.ts's sleepBehavior on a fresh session)
   sleepRewindSec: number
@@ -370,6 +372,7 @@ let state: SettingsState = {
   hapticIntensity: 'light',
   carMode: 'auto',
   keepScreenOn: 'off',
+  volumeBoost: 0,
 
   sleepRewindSec: 30,
   chapterBarrier: true,

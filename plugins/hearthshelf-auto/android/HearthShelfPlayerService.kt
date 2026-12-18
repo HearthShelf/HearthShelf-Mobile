@@ -550,6 +550,8 @@ class HearthShelfPlayerService : MediaSessionService() {
       .setMediaSourceFactory(partsAwareMediaSourceFactory(this))
       .build()
     exo = player
+    VolumeBoost.attach(player)
+    Thread { VolumeBoost.loadFrom(skipPrefs) }.start()
 
     player.addListener(object : Player.Listener {
       // Mirrored for the stall watchdog: while playback is suppressed the
@@ -776,6 +778,7 @@ class HearthShelfPlayerService : MediaSessionService() {
     soundPool?.release()
     soundPool = null
     session?.run { release() }
+    exo?.let { VolumeBoost.detach(it) }
     exo?.release()
     session = null
     exo = null

@@ -603,6 +603,10 @@ class HearthShelfAutoModule(private val ctx: ReactApplicationContext) :
     // controls its own hardware volume.
     if (carPlayer == null) HearthShelfPlayerService.instance?.setVolume(volume)
   }
+  /** Volume boost in dB (0 = off), applied to the phone and car players. */
+  @ReactMethod fun setVolumeBoost(db: Double) {
+    VolumeBoost.setGainDb(db, prefs())
+  }
   @ReactMethod fun stop() {
     val car = carPlayer
     if (car != null) car.stop() else HearthShelfPlayerService.instance?.stopPlayer()

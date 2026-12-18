@@ -53,6 +53,7 @@ import {
   setAutoSession,
   setAutoNotePops,
   setAutoSkipSeconds,
+  setAutoVolumeBoost,
   setAutoChapterProgress,
   isAirplaneMode,
 } from '@/player/autoBridge'
@@ -375,9 +376,15 @@ function ensureChapterProgressMirror(): void {
 // Keep the native skip-second prefs in sync so the phone notification's
 // rewind/forward buttons honor skipBack/skipForward. Independent of car mode -
 // the notification is live during playback whether or not a car is connected.
+let lastMirroredBoost: number | null = null
 function ensureSkipMirror(): void {
   const push = () => {
-    const { skipBack, skipForward } = getSettingsState()
+    const { skipBack, skipForward, volumeBoost } = getSettingsState()
+    // The volume boost rides the same mirror: it is a native player pref too.
+    if (lastMirroredBoost !== volumeBoost) {
+      lastMirroredBoost = volumeBoost
+      setAutoVolumeBoost(volumeBoost)
+    }
     if (lastMirroredSkip?.back === skipBack && lastMirroredSkip?.forward === skipForward) return
     lastMirroredSkip = { back: skipBack, forward: skipForward }
     setAutoSkipSeconds(skipBack, skipForward)

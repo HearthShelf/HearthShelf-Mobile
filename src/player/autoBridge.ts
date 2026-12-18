@@ -64,6 +64,7 @@ export interface AutoOfflineBookmark {
 interface HearthShelfAutoNative {
   setSession(serverUrl: string, token: string, skipBackSec: number, skipForwardSec: number): void
   setSkipSeconds(skipBackSec: number, skipForwardSec: number): void
+  setVolumeBoost?(db: number): void
   setDiscover(json: string): void
   setOfflineLibrary(json: string): void
   getOfflineProgress(): Promise<string>
@@ -149,6 +150,11 @@ function hostOf(url: string): string {
  */
 export function setAutoSkipSeconds(skipBackSec: number, skipForwardSec: number): void {
   if (Platform.OS === 'android') native?.setSkipSeconds(skipBackSec, skipForwardSec)
+}
+
+/** Push the volume boost (dB, 0 = off) to the native phone and car players. */
+export function setAutoVolumeBoost(db: number): void {
+  if (Platform.OS === 'android') native?.setVolumeBoost?.(db)
 }
 
 /**

@@ -15,7 +15,7 @@
  * Navigation rows take an `onNavigate` so the sheet can dismiss itself first.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Pressable, StyleSheet, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, View } from 'react-native'
 import { AppText } from '@/ui/primitives'
 import { radius, spacing, type Palette } from '@/ui/theme'
 import { useColors } from '@/ui/ThemeProvider'
@@ -122,6 +122,7 @@ export function PlayerSettingsContent({ onNavigate }: { onNavigate: (href: strin
             'hideMiniPlayer',
             'carMode',
             'keepScreenOn',
+            'volumeBoost',
           ])
         }
       >
@@ -284,6 +285,25 @@ export function PlayerSettingsContent({ onNavigate }: { onNavigate: (href: strin
             />
           }
         />
+        {Platform.OS === 'android' && (
+          <SettingsRow
+            title="Volume boost"
+            desc="Makes quietly recorded books louder. Too much boost can make some books sound harsh."
+            stacked
+          >
+            <Seg
+              value={String(s.volumeBoost)}
+              onChange={(v) => setSetting('volumeBoost', Number(v))}
+              fill
+              options={[
+                { value: '0', label: 'Off' },
+                { value: '4', label: 'Low' },
+                { value: '8', label: 'Medium' },
+                { value: '12', label: 'High' },
+              ]}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
           title="Keep screen on"
           desc="Stops the phone from going to sleep while a book plays on the player screen, or only in Focus view."

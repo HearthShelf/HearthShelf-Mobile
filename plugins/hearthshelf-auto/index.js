@@ -45,6 +45,8 @@ function copyKotlin(config) {
         'NoteReplyReceiver.kt',
         // Home-screen widget: resume the current book from the launcher.
         'HearthShelfWidgetProvider.kt',
+        // Loudness boost shared by the phone and car players.
+        'VolumeBoost.kt',
       ]) {
         fs.copyFileSync(path.join(src, f), path.join(dest, f))
       }
