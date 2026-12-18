@@ -51,6 +51,7 @@ import {
   hideDuplicateItems,
   type ProgressCarryPatch,
 } from '@hearthshelf/core'
+import { finishedFromProgress, type RecapFinishedBook } from '@hearthshelf/core'
 import { duplicateIndexFor, learnFromWholeLibrary } from './duplicateIndex'
 import { setMeId, setMeType } from './me'
 import { fetchWithTimeout } from './fetchWithTimeout'
@@ -1442,4 +1443,17 @@ export function itemAuthor(item: ABSLibraryItem): string {
 /** Raw narrator credit string ("Name A, Name B"), empty when uncredited. */
 export function itemNarrator(item: ABSLibraryItem): string {
   return item.media.metadata.narratorName || ''
+}
+
+/** Inputs for the listening recap share card: ABS per-day seconds (covers every
+ *  session, includes today) and book finish dates from media progress. */
+export async function getRecapInputs(): Promise<{
+  days: Record<string, number>
+  finished: RecapFinishedBook[]
+}> {
+  const [stats, me] = await Promise.all([
+    absRequest<{ days?: Record<string, number> }>('/api/me/listening-stats'),
+    absRequest<{ mediaProgress?: Parameters<typeof finishedFromProgress>[0] }>('/api/me'),
+  ])
+  return { days: stats?.days ?? {}, finished: finishedFromProgress(me?.mediaProgress) }
 }
