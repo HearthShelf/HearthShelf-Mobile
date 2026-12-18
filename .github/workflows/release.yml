@@ -260,9 +260,10 @@ jobs:
 
   ios:
     needs: version
-    # macos-26: default Xcode 26.5 matches what the sim build uses; clerk-ios
-    # needs Swift 6.2 tools (macos-15's default Xcode fails SPM resolution).
-    runs-on: macos-26
+    # xcode-27 runner, pinned to Xcode 27.2: App Store Connect requires the
+    # iOS 27 SDK for uploads from April 2027 (ITMS-90725). Proven by the
+    # "iOS build check" workflow before switching.
+    runs-on: xcode-27
     env:
       APP_VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -275,6 +276,11 @@ jobs:
         with:
           node-version: 20
           cache: npm
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
 
       - run: npm ci
 
