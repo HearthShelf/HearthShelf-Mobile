@@ -200,7 +200,14 @@ class HearthShelfAutoService : MediaLibraryService() {
   private val carPlayerImpl = object : HearthShelfAutoModule.CarPlayer {
     override fun play() {
       carWantsPlayback = true
-      runOnMain { rawPlayer?.playWhenReady = true }
+      runOnMain {
+        rawPlayer?.let { p ->
+          // After a player error the car player sits IDLE with its items loaded,
+          // where playWhenReady alone does nothing (see the phone service).
+          if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
+          p.playWhenReady = true
+        }
+      }
     }
     override fun pause() {
       carWantsPlayback = false

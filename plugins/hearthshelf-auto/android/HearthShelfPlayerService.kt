@@ -889,10 +889,23 @@ class HearthShelfPlayerService : MediaSessionService() {
     val p = exo
     if (p == null) onLost("no-player")
     else if (p.mediaItemCount == 0) onLost("empty-player")
-    else p.playWhenReady = true
+    else startFromAnyState(p)
   }
 
-  fun playPlayer() = runOnMain { exo?.playWhenReady = true }
+  fun playPlayer() = runOnMain { exo?.let { startFromAnyState(it) } }
+
+  /**
+   * Play, re-preparing first when the player is IDLE. A player error leaves it
+   * IDLE with its items still loaded - Android takes the audio decoder away from
+   * a paused app when headphones connect or disconnect, which surfaces exactly
+   * like that - and setting playWhenReady on an IDLE player does nothing: the
+   * button showed "playing" over silence. Media3's own session play (lock
+   * screen, Bluetooth) already prepares from IDLE; this matches it for ours.
+   */
+  private fun startFromAnyState(p: ExoPlayer) {
+    if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
+    p.playWhenReady = true
+  }
   fun pausePlayer() = runOnMain { exo?.playWhenReady = false }
   fun seekToSec(sec: Double) = runOnMain {
     exo?.let { p ->
