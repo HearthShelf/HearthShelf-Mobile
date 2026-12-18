@@ -76,6 +76,7 @@ export type FloatingNavOrientation = 'horizontal' | 'vertical'
 export type HapticLevel = 'off' | 'minimal' | 'all'
 export type HapticIntensity = 'light' | 'medium'
 export type CarMode = 'auto' | 'on' | 'off'
+export type KeepScreenOn = 'off' | 'player' | 'focus'
 /** The tone played as a sleep-timer warning beep. See src/player/sleepBeep.ts. */
 export type BeepSound = 'chime' | 'marimba' | 'beep' | 'bell'
 /** What shake-to-extend does when too many shakes fire in a row (likely a phone
@@ -238,6 +239,8 @@ export interface SettingsState {
   haptics: HapticLevel
   hapticIntensity: HapticIntensity
   carMode: CarMode
+  /** Keep the screen awake while playing on the player, or only in Focus view. */
+  keepScreenOn: KeepScreenOn
 
   // Sleep timer defaults (seed player/store.ts's sleepBehavior on a fresh session)
   sleepRewindSec: number
@@ -363,6 +366,7 @@ let state: SettingsState = {
   haptics: 'minimal',
   hapticIntensity: 'light',
   carMode: 'auto',
+  keepScreenOn: 'off',
 
   sleepRewindSec: 30,
   chapterBarrier: true,

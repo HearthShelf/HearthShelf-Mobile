@@ -18,7 +18,8 @@ import {
 import { AppState, Image, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { LinearGradient } from 'expo-linear-gradient'
-import { useRouter } from 'expo-router'
+import { useIsFocused, useRouter } from 'expo-router'
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { BottomSheetScrollView } from '@gorhom/bottom-sheet'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -459,6 +460,22 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
     setImmersive(false)
   }, [])
   useEffect(() => () => setImmersive(false), [])
+
+  // "Keep screen on": hold the screen awake while a book plays here (or only in
+  // Focus view), and only while this screen is the one in front.
+  const screenFocused = useIsFocused()
+  const keepAwake =
+    screenFocused &&
+    isPlaying &&
+    (settings.keepScreenOn === 'player' || (settings.keepScreenOn === 'focus' && immersive))
+  useEffect(() => {
+    if (!keepAwake) return
+    const tag = 'hs-player'
+    activateKeepAwakeAsync(tag).catch(() => {})
+    return () => {
+      deactivateKeepAwake(tag).catch(() => {})
+    }
+  }, [keepAwake])
 
   // Hardware back: the open lightbox handles its own back (it takes precedence);
   // otherwise immersive mode exits first. When embedded (the Now Playing tab

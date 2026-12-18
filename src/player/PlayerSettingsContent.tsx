@@ -121,6 +121,7 @@ export function PlayerSettingsContent({ onNavigate }: { onNavigate: (href: strin
             'skipHotspots',
             'hideMiniPlayer',
             'carMode',
+            'keepScreenOn',
           ])
         }
       >
@@ -283,6 +284,22 @@ export function PlayerSettingsContent({ onNavigate }: { onNavigate: (href: strin
             />
           }
         />
+        <SettingsRow
+          title="Keep screen on"
+          desc="Stops the phone from going to sleep while a book plays on the player screen, or only in Focus view."
+          stacked
+        >
+          <Seg
+            value={s.keepScreenOn}
+            onChange={(v) => setSetting('keepScreenOn', v)}
+            fill
+            options={[
+              { value: 'off', label: 'Off' },
+              { value: 'player', label: 'Player' },
+              { value: 'focus', label: 'Focus view' },
+            ]}
+          />
+        </SettingsRow>
         <SettingsRow
           title="Car mode"
           desc="Controls whether the native Android Auto / CarPlay surface is available automatically, forced on, or disabled."
