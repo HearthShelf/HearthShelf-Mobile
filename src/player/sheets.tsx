@@ -190,6 +190,9 @@ export const ChaptersSheet = forwardRef<SheetHandle>(function ChaptersSheet(_pro
 
 // ---- Bookmarks ----
 
+/** Show a search box once a book has this many bookmarks. */
+const BOOKMARK_SEARCH_THRESHOLD = 6
+
 export const BookmarksSheet = forwardRef<
   SheetHandle,
   {
@@ -204,9 +207,32 @@ export const BookmarksSheet = forwardRef<
   const styles = useMemo(() => makeStyles(colors, shadow), [colors, shadow])
   const editRef = useRef<SheetRef>(null)
   const [editing, setEditing] = useState<ABSBookmark | null>(null)
+  const [query, setQuery] = useState('')
+  // Match the title or the timestamp as shown ("1:02:13").
+  const needle = query.trim().toLowerCase()
+  const shown = needle
+    ? bookmarks.filter(
+        (b) =>
+          (b.title || '').toLowerCase().includes(needle) ||
+          formatTimestamp(b.time).includes(needle),
+      )
+    : bookmarks
 
   return (
     <Sheet ref={sheetRef} kicker="Bookmarks" snapPoints={['60%']}>
+      {bookmarks.length >= BOOKMARK_SEARCH_THRESHOLD ? (
+        <View style={styles.chapterSearch}>
+          <Icon name={icons.search} size={18} color={colors.textMuted} />
+          <BottomSheetTextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Find a bookmark"
+            placeholderTextColor={colors.textFaint}
+            style={styles.chapterSearchInput}
+            autoCorrect={false}
+          />
+        </View>
+      ) : null}
       {bookmarks.length === 0 ? (
         <AppText
           variant="meta"
@@ -222,7 +248,16 @@ export const BookmarksSheet = forwardRef<
           <AppText variant="caption" color={colors.textFaint} style={styles.bookmarkHint}>
             Tap to jump · press and hold to edit
           </AppText>
-          {bookmarks.map((b) => (
+          {needle && shown.length === 0 ? (
+            <AppText
+              variant="meta"
+              color={colors.textMuted}
+              style={{ textAlign: 'center', paddingVertical: spacing.lg }}
+            >
+              No bookmarks match.
+            </AppText>
+          ) : null}
+          {shown.map((b) => (
             <Touchable
               key={`${b.time}-${b.createdAt ?? ''}`}
               style={styles.bookmarkRow}
