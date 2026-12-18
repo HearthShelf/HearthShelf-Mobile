@@ -27,6 +27,7 @@ import { SplashScreen as HearthSplash, ForcedSplashHost, type SplashPhase } from
 import { OfflineBanner } from '@/ui/OfflineBanner'
 import { BackupRestoreWatcher } from '@/admin/BackupRestore'
 import { ConnectionProvider, useConnection, CONNECTION_LOST_REASON } from '@/api/ConnectionProvider'
+import { useLiveProgress } from '@/player/liveProgress'
 import { clearSession } from '@/api/session'
 import { clearTrack } from '@/player/store'
 import { clearAutoSession } from '@/player/autoBridge'
@@ -405,6 +406,7 @@ function ConnectionGate({ children }: { children: React.ReactNode }) {
   // their yearly reading goal and, if so, greet them with the celebration. Runs
   // once per connect (guard resets when we leave `ready`); the check self-gates
   // on the already-celebrated flag so a reconnect won't re-fire it.
+  useLiveProgress(status.phase === 'ready')
   const goalChecked = useRef(false)
   useEffect(() => {
     if (status.phase === 'ready') {
