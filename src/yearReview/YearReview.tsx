@@ -16,6 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { ImageFormat, Skia } from '@shopify/react-native-skia'
 import { Asset } from 'expo-asset'
 import { File, Paths } from 'expo-file-system'
+import { StatusBar } from 'expo-status-bar'
 import { WebView } from 'react-native-webview'
 import { adaptiveContentMaxWidth } from '@/ui/responsive'
 import { spacing } from '@/ui/theme'
@@ -77,7 +78,7 @@ function markOpened(user: string | undefined, year: number) {
   void AsyncStorage.setItem(key, '1').catch(() => viewed.delete(key))
 }
 
-async function load() {
+async function load(home: boolean) {
   const asset = Asset.fromModule(background)
   const [me, stats, history, ratings] = await Promise.all([
     getMe(),
@@ -100,7 +101,10 @@ async function load() {
   const data = await Skia.Data.fromURI(asset.localUri ?? asset.uri)
   const image = Skia.Image.MakeImageFromEncoded(data)?.encodeToBase64(ImageFormat.JPEG, 90)
   if (!image) throw Error('Hearth artwork unavailable')
-  return { years, source: { html: reviewDocument(years, 'data:image/jpeg;base64,' + image, true) } }
+  return {
+    years,
+    source: { html: reviewDocument(years, 'data:image/jpeg;base64,' + image, true, home) },
+  }
 }
 
 async function sharePng(src: string) {
@@ -121,7 +125,7 @@ async function sharePng(src: string) {
   }
 }
 
-function Reader({ userId, close }: { userId?: string; close: () => void }) {
+function Reader({ userId, home, close }: { userId?: string; home: boolean; close: () => void }) {
   const [review, setReview] = useState<Awaited<ReturnType<typeof load>>>()
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -129,12 +133,16 @@ function Reader({ userId, close }: { userId?: string; close: () => void }) {
   const sent = useRef(new Set<number>())
   const insets = useSafeAreaInsets()
   const server = currentServerId()
+  const layout = JSON.stringify({ type: 'insets', ...insets })
+  useEffect(() => {
+    web.current?.postMessage(layout)
+  }, [layout])
   useEffect(() => {
     let live = true
     sent.current.clear()
     setReview(undefined)
     setFailed(false)
-    load()
+    load(home)
       .then((result) => {
         if (live && server === currentServerId()) setReview(result)
       })
@@ -144,7 +152,7 @@ function Reader({ userId, close }: { userId?: string; close: () => void }) {
     return () => {
       live = false
     }
-  }, [retry, server, userId])
+  }, [retry, server, userId, home])
   async function covers(row: ReviewYear) {
     if (sent.current.has(row.year)) return
     sent.current.add(row.year)
@@ -176,6 +184,7 @@ function Reader({ userId, close }: { userId?: string; close: () => void }) {
       if (event.type === 'opened' && 'year' in event) {
         const row = review?.years.find((r) => r.year === event.year)
         if (row) {
+          web.current?.postMessage(layout)
           markOpened(userId, row.year)
           void covers(row)
         }
@@ -190,22 +199,31 @@ function Reader({ userId, close }: { userId?: string; close: () => void }) {
     }
   }
   return (
-    <Modal visible onRequestClose={close} animationType="slide">
+    <Modal
+      visible
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={close}
+      animationType="slide"
+    >
+      <StatusBar style="light" />
       <View
         style={{
           flex: 1,
           backgroundColor: '#160f0e',
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
+          paddingTop: !review || failed ? insets.top : 0,
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          onPress={close}
-          style={{ alignSelf: 'flex-end', paddingHorizontal: 22, paddingVertical: 12 }}
-        >
-          <Text style={styles.text}>Done</Text>
-        </Pressable>
+        {(!review || failed) && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={close}
+            style={{ alignSelf: 'flex-end', paddingHorizontal: 22, paddingVertical: 12 }}
+          >
+            <Text style={styles.text}>Done</Text>
+          </Pressable>
+        )}
         {failed ? (
           <Pressable
             accessibilityRole="button"
@@ -218,6 +236,9 @@ function Reader({ userId, close }: { userId?: string; close: () => void }) {
           <WebView
             ref={web}
             source={review.source}
+            automaticallyAdjustContentInsets={false}
+            contentInsetAdjustmentBehavior="never"
+            bounces={false}
             originWhitelist={['*']}
             onShouldStartLoadWithRequest={(req) =>
               req.url === 'about:blank' || req.url.startsWith('data:text/html')
@@ -272,7 +293,7 @@ export function YearReview({ home = false }: { home?: boolean }) {
           )}
         </Pressable>
       )}
-      {open && <Reader userId={user?.id} close={() => setOpened(null)} />}
+      {open && <Reader home={home} userId={user?.id} close={() => setOpened(null)} />}
     </>
   )
 }

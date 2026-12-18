@@ -2,7 +2,7 @@ import type { ReviewYear } from './model'
 
 // Offline document shared by the mobile WebView and the sandboxed web frame.
 // Only presentation data crosses the boundary. Never include a token or cover URL.
-export function reviewDocument(years: ReviewYear[], hearth: string, mobile: boolean) {
+export function reviewDocument(years: ReviewYear[], hearth: string, mobile: boolean, home = false) {
   const payload = JSON.stringify(
     years.map(({ covers, ...year }) => ({
       ...year,
@@ -11,10 +11,10 @@ export function reviewDocument(years: ReviewYear[], hearth: string, mobile: bool
   ).replaceAll('<', '\\u003c')
   const image = JSON.stringify(hearth).replaceAll('<', '\\u003c')
   return (
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>' +
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>' +
     style +
     '</style><body class="' +
-    (mobile ? 'mobile' : 'desktop') +
+    (mobile ? (home ? 'mobile from-home' : 'mobile') : 'desktop') +
     '"><script>const payload=' +
     payload +
     ',hearthImage=' +
@@ -381,24 +381,26 @@ footer button {
   justify-content: space-between;
 }
 .mobile {
-  display: grid;
-  place-items: center;
-  min-height: 100dvh;
-  background: radial-gradient(ellipse at 50% 38%, #23334a, #080d15 66%);
+  --top: max(var(--native-top, 0px), env(safe-area-inset-top, 0px));
+  --bottom: max(var(--native-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --left: max(var(--native-left, 0px), env(safe-area-inset-left, 0px));
+  --right: max(var(--native-right, 0px), env(safe-area-inset-right, 0px));
+  background: #160f0e;
 }
 .mobile main {
-  width: min(100%, 440px);
-  height: min(100dvh, 890px);
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
   padding: 0;
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 28px;
-  box-shadow: 0 14px 80px #0007;
 }
 .mobile header {
-  height: 82px;
-  padding: 0 5%;
+  height: 66px;
+  top: var(--top);
+  padding: 0 max(4%, var(--right)) 0 max(4%, var(--left));
   gap: 8px;
 }
 .mobile strong {
@@ -448,8 +450,7 @@ footer button {
   background: #452433;
 }
 .mobile .words {
-  padding-top: max(110px, 18dvh);
-  padding-top: clamp(110px, 18dvh, 156px);
+  padding-top: calc(var(--top) + clamp(98px, 15dvh, 150px));
 }
 .mobile .words h2 {
   font-size: min(17cqw, 8.7dvh);
@@ -473,7 +474,7 @@ footer button {
   background: linear-gradient(transparent 74%, #08121f 87%);
 }
 .p0 .words {
-  padding-top: clamp(104px, 15dvh, 135px);
+  padding-top: calc(var(--top) + clamp(98px, 13dvh, 135px));
 }
 .p0 h2 {
   max-width: 90%;
@@ -482,7 +483,7 @@ footer button {
 .p0 .stats {
   justify-content: center;
   position: absolute;
-  bottom: 12%;
+  bottom: calc(11% + var(--bottom));
   left: 0;
   width: 100%;
   font-size: 3.1cqw;
@@ -496,12 +497,30 @@ footer button {
 }
 .mobile nav {
   position: absolute;
-  bottom: 0;
-  height: 11%;
+  bottom: var(--bottom);
+  height: clamp(58px, 11%, 96px);
   width: 100%;
+  padding: 0;
+  gap: 24px;
 }
 .mobile nav .primary {
-  width: 54%;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+}
+.mobile .progress {
+  top: var(--top);
+}
+.mobile dialog {
+  top: var(--top);
+  bottom: var(--bottom);
+  max-height: calc(96dvh - var(--top) - var(--bottom));
+}
+@media (max-width: 480px) {
+  .mobile:not(.from-home) strong {
+    font-size: 0;
+    gap: 0;
+  }
 }
 .progress {
   display: flex;
@@ -608,10 +627,6 @@ footer button {
   .gallery {
     grid-template-columns: 1fr;
   }
-  .mobile main {
-    border-radius: 0;
-    height: 100dvh;
-  }
   dialog {
     padding: 20px 14px;
   }
@@ -640,7 +655,7 @@ footer button {
     height: 60px;
   }
   .mobile .words {
-    padding-top: 90px;
+    padding-top: calc(var(--top) + 90px);
   }
   .mobile .p0 h2 {
     font-size: 8dvh;
@@ -779,11 +794,11 @@ footer button {
   z-index: 2;
 }
 .mobile .motion {
-  bottom: 13%;
-  right: 4%;
+  bottom: calc(13% + var(--bottom));
+  right: max(4%, var(--right));
 }
 .mobile section:has(.p0) .motion {
-  bottom: 25%;
+  bottom: calc(25% + var(--bottom));
 }
 .view .motion {
   bottom: 100px;
@@ -1224,21 +1239,55 @@ body:has(dialog[open]) main *:after,
   padding: 12px;
   width: 100%;
 }
-.mobile main {
-  height: 100dvh;
-  border-radius: 0;
-}
 @media (prefers-reduced-motion: no-preference) {
   .jacket[src] {
     animation: float 3s ease-in-out infinite alternate;
   }
 }
-@media (max-height: 500px) {
-  .mobile main {
-    min-height: 540px;
-  }
+@media (orientation: landscape) {
   .mobile .poster {
-    min-height: 540px;
+    justify-content: flex-start;
+  }
+  .mobile .poster .words {
+    width: 100%;
+    padding: calc(var(--top) + max(84px, 19dvh)) 46% 0 max(3%, var(--left));
+  }
+  .mobile .words small, .mobile .stats {
+    font-size: min(1.8vw, 3dvh);
+  }
+  .mobile .words p {
+    font-size: min(2.4vw, 4dvh);
+  }
+  .mobile .p0 .stats {
+    width: 54%;
+    padding-left: var(--left);
+    bottom: calc(var(--bottom) + max(58px, 16dvh));
+  }
+  .mobile .p0 .stats div + div {
+    margin-left: 1.4vw;
+    padding-left: 1.4vw;
+  }
+  .mobile .poster:is(.p0, .p11) .room {
+    left: 76%;
+    height: 100%;
+    top: 50%;
+    mask-image: linear-gradient(90deg, transparent 26%, black 45%);
+  }
+  .mobile .poster:not(.p0) .art {
+    width: 76%;
+    height: 76%;
+    left: 38%;
+    bottom: 8%;
+    mask-image: linear-gradient(90deg, transparent 9%, black 28%);
+  }
+  .mobile .jacket {
+    left: 74%;
+    height: 48%;
+    width: 38%;
+    bottom: 21%;
+  }
+  .mobile section .motion, .mobile section:has(.p0) .motion {
+    bottom: calc(var(--bottom) + 10px);
   }
 }
 
@@ -1751,6 +1800,14 @@ function receive({ data: message }) {
       return
     }
   }
+  if (message?.type === 'insets') {
+    for (const edge of ['top', 'bottom', 'left', 'right']) {
+      if (Number.isFinite(message[edge])) {
+        document.body.style.setProperty('--native-' + edge, message[edge] + 'px')
+      }
+    }
+    return
+  }
   if (
     !message ||
     message.type !== 'cover' ||
@@ -1777,6 +1834,7 @@ function jacket(i) {
   )
 }
 
+const fromHome = document.body.classList.contains('from-home')
 const mobile = document.body.classList.contains('mobile'),
   $ = (s) => document.querySelector(s)
 const icons = {
@@ -1804,6 +1862,8 @@ const button = (action, k, label = '', cls = '') =>
   '" aria-label="' +
   (label ||
     {
+      share: 'Share card',
+      exit: 'Close review',
       motion: 'Pause animation',
       compare: 'Compare years',
       browse: 'Browse cards',
@@ -2067,7 +2127,7 @@ function poster(i) {
     ' &nbsp; / &nbsp; ' +
     tag +
     '</small><h2 class="' +
-    (title.length > 14 ? 'long' : '') +
+    (i && title.length > 14 ? 'long' : '') +
     '">' +
     escapeText(title) +
     '</h2>' +
@@ -2089,7 +2149,7 @@ const motion = () =>
   )
 const nav = () =>
   button('previous', 'prev') +
-  button('share', 'share', 'Share card', 'primary') +
+  button('share', 'share', '', 'primary') +
   button('next', 'next')
 const progress = () =>
   '<div class="progress">' +
@@ -2113,10 +2173,10 @@ function render() {
   const head =
     '<header>' +
     brand +
-    years(year) +
+    (fromHome ? '' : years(year)) +
     (other ? button('compare', 'compare', mobile ? '' : 'Compare years') : '') +
     (mobile
-      ? button('browse', 'grid')
+      ? (fromHome ? '' : button('browse', 'grid')) + button('exit', 'close')
       : button('summary', 'share', 'Share year', 'primary')) +
     '</header>'
   const empty =
@@ -2296,6 +2356,9 @@ function act(a) {
       break
     case 'next':
       step(1)
+      break
+    case 'exit':
+      notify({ type: 'exit' })
       break
     case 'close':
       dlg.close()
