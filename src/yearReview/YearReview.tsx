@@ -24,6 +24,7 @@ import { coverUrl, getMe, getStatsHistory, getYearListening } from '@/api/abs'
 import { currentServerId } from '@/api/session'
 import { getRatings } from '@/api/ratings'
 import { getProfile } from '@/api/social'
+import { FiresideBanner } from './FiresideBanner'
 import { decemberKey } from './december'
 import { buildYears, type ReviewYear } from './model'
 import { reviewDocument } from './document'
@@ -257,12 +258,18 @@ export function YearReview({ home = false }: { home?: boolean }) {
           accessibilityRole="button"
           onPress={() => setOpened(user?.id ?? null)}
         >
-          <ImageBackground source={background} style={styles.banner} imageStyle={{ opacity: 0.55 }}>
-            <Text style={styles.text}>
-              {home ? 'Your ' + new Date().getFullYear() + ' year in review' : 'Year in review'}
-            </Text>
-            <Text style={styles.text}>View ›</Text>
-          </ImageBackground>
+          {home ? (
+            <FiresideBanner />
+          ) : (
+            <ImageBackground
+              source={background}
+              style={styles.banner}
+              imageStyle={{ opacity: 0.55 }}
+            >
+              <Text style={styles.text}>Year in review</Text>
+              <Text style={styles.text}>View ›</Text>
+            </ImageBackground>
+          )}
         </Pressable>
       )}
       {open && <Reader userId={user?.id} close={() => setOpened(null)} />}
