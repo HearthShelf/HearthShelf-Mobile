@@ -1,3 +1,4 @@
+import { YearReview } from '@/yearReview/YearReview'
 /**
  * One listener's profile: what they're playing (or last played) as a hero,
  * their totals beside yours, and the books you've both finished.
@@ -249,6 +250,7 @@ export default function UserProfileScreen() {
 
         {!profile.isMe && <CompareSection profile={profile} styles={styles} colors={colors} />}
 
+        {profile.isMe && <YearReview />}
         <YearInReviewSection profile={profile} styles={styles} colors={colors} />
 
         <FinishedSection profile={profile} styles={styles} colors={colors} onOpen={openBook} />

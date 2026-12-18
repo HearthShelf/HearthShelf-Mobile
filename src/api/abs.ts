@@ -1457,3 +1457,7 @@ export async function getRecapInputs(): Promise<{
   ])
   return { days: stats?.days ?? {}, finished: finishedFromProgress(me?.mediaProgress) }
 }
+
+export function getYearListening() {
+  return absRequest<ABSListeningStats>('/api/me/listening-stats')
+}

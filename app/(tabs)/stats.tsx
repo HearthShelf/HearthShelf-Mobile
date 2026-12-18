@@ -1,3 +1,4 @@
+import { YearReview } from '@/yearReview/YearReview'
 /**
  * Stats tab. A full listening-stats screen backed by the HearthShelf server,
  * ported from the web app (HearthShelf-DesignSystem/planning/stats-and-
@@ -425,6 +426,7 @@ export default function StatsTab() {
           <AppText variant="hero">Your stats</AppText>
         </View>
 
+        <YearReview />
         {hasAnyListening && <JumpChips onJump={jumpTo} styles={styles} colors={colors} />}
 
         {hasAnyListening ? (

@@ -1,3 +1,4 @@
+import { YearReview } from '@/yearReview/YearReview'
 import { useAuth } from '@/auth/useAuth'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -828,6 +829,7 @@ export default function HomeScreen() {
           // rows", so shelves.length is never 0 on a server that has books.
           <StartHere onBrowse={() => router.push('/(tabs)/library')} />
         ) : null}
+        <YearReview home />
         {!nowPlaying && !hero && shelves.length === 0 && offline ? (
           // Offline Home is built from downloads alone, so an empty one means
           // nothing is downloaded, not an empty server. "Browse your library"

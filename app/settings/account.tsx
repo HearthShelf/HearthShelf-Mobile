@@ -1,3 +1,4 @@
+import { YearReview } from '@/yearReview/YearReview'
 /**
  * Account. Reached from the profile card / menu: who you are, your photo, and
  * the way out.
@@ -78,6 +79,7 @@ export default function AccountScreen() {
         </AppText>
       </View>
 
+      <YearReview />
       <SettingsGroup>
         <SettingsRow
           icon="account-circle"
