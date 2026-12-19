@@ -121,7 +121,10 @@ import {
 import { Scrubber } from '@/player/Scrubber'
 import { Marquee } from '@/ui/Marquee'
 import { PlayerCoverCarousel } from '@/player/PlayerCoverCarousel'
-import { PlayerClubProgressRail, PlayerClubStrip } from '@/player/PlayerClubStrip'
+import { PlayerClubStrip } from '@/player/PlayerClubStrip'
+import { PlayerCoReadersStrip, withMe } from '@/player/PlayerCoReadersStrip'
+import { ReaderProgressRail } from '@/social/ReaderProgress'
+import { useCoReaders } from '@/social/useCoReaders'
 import { SkipFeedbackOverlay, type SkipFeedbackHandle } from '@/player/SkipFeedbackOverlay'
 import { SkipButton } from '@/player/SkipButton'
 import {
@@ -448,10 +451,18 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   // it too. Reset on unmount so leaving the player never strands the nav hidden.
   const immersive = useSyncExternalStore(subscribeImmersive, getImmersive)
   const navMode = useNavMode()
+  const screenFocused = useIsFocused()
   // The club whose current book is playing (if any), for the artwork strip.
   const activeClub = useSyncExternalStore(subscribeActiveClub, getActiveClub)
   const showClubStrip =
     settings.clubsEnabled && settings.clubPlayerButton && !!activeClub && !immersive
+  // Other people partway through this book, when no club of yours is reading it.
+  const coReaders = useCoReaders(
+    nowPlaying?.itemId ?? null,
+    settings.clubsEnabled && !activeClub && screenFocused,
+  )
+  const showCoReadersStrip =
+    settings.clubPlayerButton && !activeClub && coReaders.length > 0 && !immersive
   const enter = useCallback(() => {
     haptics.mode()
     setImmersive(true)
@@ -464,7 +475,6 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
 
   // "Keep screen on": hold the screen awake while a book plays here (or only in
   // Focus view), and only while this screen is the one in front.
-  const screenFocused = useIsFocused()
   const keepAwake =
     screenFocused &&
     isPlaying &&
@@ -1084,12 +1094,21 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
               while you browse. */}
               <View style={browsing ? styles.hiddenReserved : undefined} pointerEvents="none">
                 {settings.clubsEnabled && activeClub ? (
-                  <PlayerClubProgressRail
-                    members={activeClub.members}
+                  <ReaderProgressRail
+                    accessibilityLabel="Book Club reading progress"
+                    readers={activeClub.members}
                     position={position}
                     duration={duration}
                     notes={activeClub.notes}
                     locked={activeClub.locked}
+                    tone="page"
+                    style={{ width: progressRailWidth, alignSelf: 'center' }}
+                  />
+                ) : coReaders.length > 0 ? (
+                  <ReaderProgressRail
+                    readers={withMe(coReaders, position, duration)}
+                    position={position}
+                    duration={duration}
                     tone="page"
                     style={{ width: progressRailWidth, alignSelf: 'center' }}
                   />
@@ -1213,6 +1232,18 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
                       }
                       onToast={toast.show}
                       onComposingChange={setClubComposing}
+                    />
+                  </View>
+                )}
+                {showCoReadersStrip && nowPlaying && (
+                  <View style={styles.clubStrip}>
+                    <PlayerCoReadersStrip
+                      readers={coReaders}
+                      itemId={nowPlaying.itemId}
+                      bookTitle={nowPlaying.title}
+                      position={position}
+                      duration={duration}
+                      onToast={toast.show}
                     />
                   </View>
                 )}

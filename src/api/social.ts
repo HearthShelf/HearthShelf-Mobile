@@ -11,6 +11,7 @@ import type {
   HSFinishedByResponse,
   HSListeningNowResponse,
   HSListeningNowBulkResponse,
+  HSCoReadersResponse,
   HSCompareResponse,
   HSProfileResponse,
   LeaderboardWindow,
@@ -21,6 +22,7 @@ import { fetchWithTimeout } from './fetchWithTimeout'
 const UNAVAILABLE_LEADERBOARD: HSLeaderboardResponse = { available: false, me: null, entries: [] }
 const UNAVAILABLE_FINISHED_BY: HSFinishedByResponse = { available: false, users: [] }
 const UNAVAILABLE_LISTENING_NOW: HSListeningNowResponse = { available: false, users: [] }
+const UNAVAILABLE_CO_READERS: HSCoReadersResponse = { available: false, readers: [] }
 const UNAVAILABLE_LISTENING_NOW_BULK: HSListeningNowBulkResponse = { available: false, byItem: {} }
 const UNAVAILABLE_COMPARE: HSCompareResponse = {
   available: false,
@@ -173,6 +175,26 @@ export async function getListeningNow(libraryItemId: string): Promise<HSListenin
     return (await res.json()) as HSListeningNowResponse
   } catch {
     return UNAVAILABLE_LISTENING_NOW
+  }
+}
+
+/**
+ * Other people partway through one book (never the caller), with their
+ * position. Server-filtered by reading-list sharing. Degrades to empty.
+ */
+export async function getCoReaders(libraryItemId: string): Promise<HSCoReadersResponse> {
+  const session = getSession()
+  if (!session) return UNAVAILABLE_CO_READERS
+  const { serverUrl, token } = session
+  const q = `?libraryItemId=${encodeURIComponent(libraryItemId)}`
+  try {
+    const res = await fetchWithTimeout(`${serverUrl}/hs/social/co-readers${q}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) return UNAVAILABLE_CO_READERS
+    return (await res.json()) as HSCoReadersResponse
+  } catch {
+    return UNAVAILABLE_CO_READERS
   }
 }
 
