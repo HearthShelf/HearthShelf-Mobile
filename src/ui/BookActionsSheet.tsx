@@ -41,6 +41,7 @@ import {
 import { AddToListSheet } from '@/player/AddToListSheet'
 import type { SheetHandle } from '@/player/sheets'
 import { AppText, Cover, Sheet, type SheetRef, Touchable } from '@/ui/primitives'
+import { ActionRow } from '@/ui/ActionRow'
 import { SpringPressable } from '@/ui/motion'
 import { Icon, icons } from '@/ui/icons'
 import { showToast } from '@/ui/Toast'
@@ -477,35 +478,6 @@ function GridTile({
   )
 }
 
-function ActionRow({
-  icon,
-  label,
-  destructive,
-  chevron,
-  disabled,
-  onPress,
-}: {
-  icon: (typeof icons)[keyof typeof icons]
-  label: string
-  destructive?: boolean
-  chevron?: boolean
-  disabled?: boolean
-  onPress: () => void
-}) {
-  const colors = useColors()
-  const styles = useMemo(() => makeStyles(colors), [colors])
-  const tint = destructive ? colors.destructive : undefined
-  return (
-    <Touchable style={styles.row} onPress={onPress} disabled={disabled}>
-      <Icon name={icon} size={21} color={tint ?? colors.textMuted} />
-      <AppText variant="body" color={tint} style={{ flex: 1 }}>
-        {label}
-      </AppText>
-      {chevron ? <Icon name={icons.chevronRight} size={20} color={colors.textMuted} /> : null}
-    </Touchable>
-  )
-}
-
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     header: {
@@ -550,11 +522,5 @@ const makeStyles = (colors: Palette) =>
       backgroundColor: colors.hairline,
       marginTop: spacing.lg,
       marginBottom: spacing.xs,
-    },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-      paddingVertical: spacing.md,
     },
   })

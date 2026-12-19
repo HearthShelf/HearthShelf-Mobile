@@ -73,7 +73,7 @@ import {
   subscribe as subscribePlayer,
 } from '@/player/store'
 import { playItemById } from '@/player/playback'
-import { PlayerClubProgressStrip } from '@/player/PlayerClubStrip'
+import { ReaderProgressCard, readerProgressContext } from '@/social/ReaderProgress'
 import {
   NoteThread,
   reactionGlyph,
@@ -1117,21 +1117,34 @@ export default function ClubRoomScreen() {
             member card instead of spending permanent vertical space on it. */}
         {viewedBook ? (
           <View style={styles.progressStripWrap}>
-            <PlayerClubProgressStrip
-              clubName={detail.club.name}
-              members={detail.members}
-              memberCount={detail.members.length}
-              position={
-                playingThisBook
-                  ? position
-                  : (detail.members.find((member) => member.userId === meId)?.currentTime ?? 0)
-              }
-              duration={bookDurationSec}
-              notes={detail.notes.notes}
-              locked={detail.notes.locked}
-              expanded={progressExpanded}
-              onPress={() => setProgressExpanded((value) => !value)}
-            />
+            {(() => {
+              const railPosition = playingThisBook
+                ? position
+                : (detail.members.find((member) => member.userId === meId)?.currentTime ?? 0)
+              const context = readerProgressContext(detail.members, railPosition, bookDurationSec)
+              const count = detail.members.length
+              return (
+                <ReaderProgressCard
+                  title={detail.club.name}
+                  count={`${count} ${count === 1 ? 'reader' : 'readers'}`}
+                  readers={detail.members}
+                  position={railPosition}
+                  duration={bookDurationSec}
+                  notes={detail.notes.notes}
+                  locked={detail.notes.locked}
+                  accessibilityLabel={`${detail.club.name} reading progress. ${context}`}
+                  accessibilityHint="Shows where everyone is"
+                  accessibilityState={{ expanded: progressExpanded }}
+                  footer={context}
+                  footerRight={
+                    <View style={{ transform: [{ rotate: progressExpanded ? '0deg' : '180deg' }] }}>
+                      <Icon name={icons.expandLess} size={18} color="rgba(255,255,255,0.62)" />
+                    </View>
+                  }
+                  onPress={() => setProgressExpanded((value) => !value)}
+                />
+              )
+            })()}
           </View>
         ) : null}
 

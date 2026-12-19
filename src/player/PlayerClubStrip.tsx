@@ -16,6 +16,12 @@ import { avatarUrl } from '@/api/abs'
 import { getMeId } from '@/api/me'
 import { postNote } from '@/api/notes'
 import { refreshActiveClub, type ActiveClub } from '@/player/clubSync'
+import {
+  ReaderProgressLink,
+  ReaderProgressPanel,
+  readerProgressContext,
+  readerSurface,
+} from '@/social/ReaderProgress'
 import { AppText, Avatar, Touchable } from '@/ui/primitives'
 import { Icon, icons } from '@/ui/icons'
 import { haptics } from '@/ui/haptics'
@@ -25,69 +31,10 @@ import { useTheme } from '@/ui/ThemeProvider'
 
 const RECENT_WINDOW_SEC = 5 * 60
 const UPCOMING_WINDOW_SEC = 2 * 60
-const MAX_RACE_PIPS = 5
 
 type NearbyNote =
   | { kind: 'visible'; note: HSNote; deltaSec: number }
   | { kind: 'locked'; stub: HSNoteStub; deltaSec: number }
-
-interface RacePip {
-  id: string
-  name: string
-  fraction: number
-  me: boolean
-}
-
-function ProgressNoteMarkers({
-  notes,
-  locked,
-  duration,
-  colors,
-  styles,
-  onPage = false,
-}: {
-  notes: HSNote[]
-  locked: HSNoteStub[]
-  duration: number
-  colors: Palette
-  styles: ReturnType<typeof makeStyles>
-  onPage?: boolean
-}) {
-  if (duration <= 0) return null
-
-  const markers = [
-    ...notes.flatMap((note) =>
-      note.timeSec == null ? [] : [{ id: note.id, timeSec: note.timeSec, locked: false }],
-    ),
-    ...locked.map((stub) => ({ id: stub.id, timeSec: stub.timeSec, locked: true })),
-  ]
-
-  return markers.map((marker) => {
-    const fraction = Math.max(0, Math.min(1, marker.timeSec / duration))
-    return (
-      <View
-        key={`${marker.locked ? 'locked' : 'visible'}-${marker.id}`}
-        style={[
-          styles.noteMarker,
-          marker.locked && styles.noteMarkerLocked,
-          onPage && styles.noteMarkerPage,
-          onPage && marker.locked && styles.noteMarkerLockedPage,
-          { left: `${fraction * 100}%` as `${number}%` },
-        ]}
-        accessible
-        accessibilityLabel={`${marker.locked ? 'Locked comment unlocks' : 'Comment'} at ${formatTimestamp(marker.timeSec)}`}
-      >
-        <Icon
-          name={icons.chat}
-          size={11}
-          color={
-            marker.locked ? (onPage ? colors.textMuted : 'rgba(255,255,255,0.48)') : colors.accent
-          }
-        />
-      </View>
-    )
-  })
-}
 
 function nearbyNote(notes: HSNote[], locked: HSNoteStub[], position: number): NearbyNote | null {
   const candidates: NearbyNote[] = []
@@ -113,208 +60,11 @@ function nearbyNote(notes: HSNote[], locked: HSNoteStub[], position: number): Ne
   return candidates[0] ?? null
 }
 
-function progressFraction(member: HSClubMember): number | null {
-  if (member.isFinished) return 1
-  if (member.currentTime == null || member.duration == null || member.duration <= 0) return null
-  return Math.max(0, Math.min(1, member.currentTime / member.duration))
-}
-
-function racePips(
-  members: HSClubMember[],
-  meId: string,
-  position: number,
-  duration: number,
-): RacePip[] {
-  const pips = members.flatMap<RacePip>((member) => {
-    const serverFraction = progressFraction(member)
-    const isMe = !!meId && member.userId === meId
-    const fraction =
-      isMe && duration > 0 ? Math.max(0, Math.min(1, position / duration)) : serverFraction
-    if (fraction == null) return []
-    return [
-      {
-        id: member.userId,
-        name: member.username,
-        fraction,
-        me: isMe,
-      },
-    ]
-  })
-  pips.sort((a, b) => a.fraction - b.fraction)
-  if (pips.length <= MAX_RACE_PIPS) return pips
-
-  const visible = pips.slice(-MAX_RACE_PIPS)
-  const me = pips.find((pip) => pip.me)
-  if (me && !visible.some((pip) => pip.id === me.id)) visible[0] = me
-  return visible.sort((a, b) => a.fraction - b.fraction)
-}
-
 function nearbyTiming(deltaSec: number): string {
   const seconds = Math.round(Math.abs(deltaSec))
   if (seconds < 30) return deltaSec > 0 ? 'coming up' : 'just unlocked'
   const minutes = Math.max(1, Math.round(seconds / 60))
   return deltaSec > 0 ? `in ${minutes} min` : `${minutes} min behind`
-}
-
-function raceContext(
-  members: HSClubMember[],
-  meId: string,
-  position: number,
-  duration: number,
-): string {
-  if (!meId || duration <= 0) return 'See where everyone is in the book'
-  const mine = Math.max(0, Math.min(1, position / duration))
-  let ahead = 0
-  let behind = 0
-  for (const member of members) {
-    if (member.userId === meId) continue
-    const fraction = progressFraction(member)
-    if (fraction == null) continue
-    if (fraction > mine + 0.002) ahead++
-    else if (fraction < mine - 0.002) behind++
-  }
-  if (ahead && behind) return `${ahead} ahead · ${behind} behind`
-  if (ahead) return `${ahead} ${ahead === 1 ? 'reader' : 'readers'} ahead`
-  if (behind) return `Ahead of ${behind} ${behind === 1 ? 'reader' : 'readers'}`
-  return 'Reading together here'
-}
-
-/** The compact whole-book rail shared by the Now Playing header and the
- * expanded Book Club surfaces. It keeps the current reader's fill, member
- * avatars, and readable/locked chat markers on one timeline. */
-export function PlayerClubProgressRail({
-  members,
-  position,
-  duration,
-  notes = [],
-  locked = [],
-  tone = 'surface',
-  style,
-}: {
-  members: HSClubMember[]
-  position: number
-  duration: number
-  notes?: HSNote[]
-  locked?: HSNoteStub[]
-  tone?: 'surface' | 'page'
-  style?: StyleProp<ViewStyle>
-}) {
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
-  const meId = getMeId()
-  const pips = useMemo(
-    () => racePips(members, meId, position, duration),
-    [duration, meId, members, position],
-  )
-  const raceFill =
-    pips.find((pip) => pip.me)?.fraction ??
-    (duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0)
-
-  return (
-    <View
-      style={[styles.raceTrack, style]}
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel="Book Club reading progress"
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(raceFill * 100) }}
-    >
-      <View style={[styles.raceLine, tone === 'page' && styles.raceLinePage]} />
-      <View
-        style={[
-          styles.raceFill,
-          tone === 'page' && styles.raceFillPage,
-          { width: `${raceFill * 100}%` as `${number}%` },
-        ]}
-      />
-      <ProgressNoteMarkers
-        notes={notes}
-        locked={locked}
-        duration={duration}
-        colors={colors}
-        styles={styles}
-        onPage={tone === 'page'}
-      />
-      {pips.map((pip) => (
-        <View
-          key={pip.id}
-          style={[
-            styles.racePip,
-            { left: `${pip.fraction * 100}%` as `${number}%` },
-            tone === 'page' && styles.racePipPage,
-            pip.me && styles.racePipMe,
-          ]}
-        >
-          <Avatar uri={avatarUrl(pip.id)} size={18} name={pip.name} />
-        </View>
-      ))}
-    </View>
-  )
-}
-
-/** The same avatar progress rail used on the player, exposed for the club room.
- * Tapping it is intentionally the only control: the room expands its richer
- * "Where everyone is" card beneath it. */
-export function PlayerClubProgressStrip({
-  clubName,
-  members,
-  memberCount,
-  position,
-  duration,
-  notes = [],
-  locked = [],
-  onPress,
-  expanded,
-}: {
-  clubName: string
-  members: HSClubMember[]
-  memberCount: number
-  position: number
-  duration: number
-  notes?: HSNote[]
-  locked?: HSNoteStub[]
-  onPress: () => void
-  expanded: boolean
-}) {
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
-  const meId = getMeId()
-  const context = raceContext(members, meId, position, duration)
-  return (
-    <Touchable
-      onPress={onPress}
-      style={[styles.surface, styles.quietSurface]}
-      accessibilityRole="button"
-      accessibilityState={{ expanded }}
-      accessibilityLabel={`${clubName} reading progress. ${context}`}
-      accessibilityHint="Shows where everyone is"
-    >
-      <View style={styles.race}>
-        <View style={styles.raceHeader}>
-          <AppText variant="caption" color="#fff" numberOfLines={1} style={styles.clubName}>
-            {clubName}
-          </AppText>
-          <AppText variant="caption" color="rgba(255,255,255,0.6)">
-            {memberCount} {memberCount === 1 ? 'reader' : 'readers'}
-          </AppText>
-        </View>
-        <PlayerClubProgressRail
-          members={members}
-          position={position}
-          duration={duration}
-          notes={notes}
-          locked={locked}
-        />
-        <View style={styles.raceFooter}>
-          <AppText variant="caption" color="rgba(255,255,255,0.62)" numberOfLines={1}>
-            {context}
-          </AppText>
-          <View style={{ transform: [{ rotate: expanded ? '0deg' : '180deg' }] }}>
-            <Icon name={icons.expandLess} size={18} color="rgba(255,255,255,0.62)" />
-          </View>
-        </View>
-      </View>
-    </Touchable>
-  )
 }
 
 /**
@@ -534,7 +284,7 @@ export function PlayerClubStrip({
   const otherListening = club.members.find(
     (member) => member.listeningNow && member.userId !== meId,
   )
-  const progressContext = raceContext(club.members, meId, position, duration)
+  const progressContext = readerProgressContext(club.members, position, duration)
 
   if (composing) {
     return (
@@ -550,7 +300,10 @@ export function PlayerClubStrip({
           if (metrics) positionAboveKeyboard(metrics.screenY)
         }}
       >
-        <View style={[styles.surface, styles.composer]} accessibilityLabel="Add a club comment">
+        <View
+          style={[readerSurface.surface, styles.composer]}
+          accessibilityLabel="Add a club comment"
+        >
           <View style={styles.inlineStamp}>
             <AppText variant="caption" color="rgba(255,255,255,0.62)">
               Comment at
@@ -656,7 +409,7 @@ export function PlayerClubStrip({
     <View style={styles.row}>
       <Touchable
         onPress={onOpenClub}
-        style={[styles.surface, note ? styles.commentSurface : styles.quietSurface]}
+        style={[readerSurface.surface, note ? styles.commentSurface : readerSurface.quiet]}
         accessibilityRole="button"
         accessibilityLabel={
           club.unreadCount > 0
@@ -703,35 +456,20 @@ export function PlayerClubStrip({
             <Icon name={icons.chevronRight} size={20} color="rgba(255,255,255,0.55)" />
           </View>
         ) : (
-          <View style={styles.race}>
-            <View style={styles.raceHeader}>
-              <View style={styles.clubNameRow}>
-                <AppText variant="caption" color="#fff" numberOfLines={1} style={styles.clubName}>
-                  {club.name}
-                </AppText>
-              </View>
-              <AppText variant="caption" color="rgba(255,255,255,0.6)">
-                {club.memberCount} {club.memberCount === 1 ? 'reader' : 'readers'}
-              </AppText>
-            </View>
-            <PlayerClubProgressRail
-              members={club.members}
-              position={position}
-              duration={duration}
-              notes={club.notes}
-              locked={club.locked}
-            />
-            <View style={styles.raceFooter}>
-              <View style={styles.listeningCopy}>
-                <AppText variant="caption" color="rgba(255,255,255,0.62)" numberOfLines={1}>
-                  {otherListening ? `${otherListening.username} is listening now` : progressContext}
-                </AppText>
-              </View>
-              <AppText variant="caption" color={colors.accent} style={styles.openClubCopy}>
-                Club ›
-              </AppText>
-            </View>
-          </View>
+          <ReaderProgressPanel
+            title={club.name}
+            count={`${club.memberCount} ${club.memberCount === 1 ? 'reader' : 'readers'}`}
+            readers={club.members}
+            position={position}
+            duration={duration}
+            notes={club.notes}
+            locked={club.locked}
+            accessibilityLabel="Book Club reading progress"
+            footer={
+              otherListening ? `${otherListening.username} is listening now` : progressContext
+            }
+            footerRight={<ReaderProgressLink label="Club ›" />}
+          />
         )}
       </Touchable>
       <Touchable
@@ -749,22 +487,6 @@ export function PlayerClubStrip({
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     row: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
-    // Fixed dark, not themed: this strip sits on the player over cover art and
-    // paints its own near-opaque scrim panel, so its white-on-dark text is
-    // reading against THIS surface, not the app background. Same exception the
-    // Home hero takes. Themed text here would be unreadable on light artwork.
-    surface: {
-      backgroundColor: 'rgba(15,11,10,0.86)',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: 'rgba(255,242,228,0.16)',
-      borderRadius: radius.card,
-      shadowColor: '#000',
-      shadowOpacity: 0.34,
-      shadowRadius: 14,
-      shadowOffset: { width: 0, height: 8 },
-      elevation: 8,
-    },
-    quietSurface: { flex: 1, minHeight: 92, justifyContent: 'center', overflow: 'hidden' },
     // Sits on top of the surface, matching its radius, and only ever draws a
     // border - the box's own contents stay exactly as legible as before.
     unreadPulse: {
@@ -819,85 +541,6 @@ const makeStyles = (colors: Palette) =>
     noteCopy: { flex: 1, minWidth: 0 },
     noteTitle: { fontSize: 11, lineHeight: 14, fontWeight: '800' },
     noteBody: { marginTop: 3, fontSize: 10, lineHeight: 13 },
-    race: { minHeight: 92, paddingHorizontal: spacing.md, paddingTop: 11, paddingBottom: 10 },
-    raceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    clubNameRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
-    clubName: { flex: 1, minWidth: 0, fontWeight: '800' },
-    raceTrack: { height: 28, marginTop: 6, marginBottom: 4, position: 'relative' },
-    raceLine: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      top: 13,
-      height: 3,
-      borderRadius: 4,
-      backgroundColor: 'rgba(255,255,255,0.16)',
-    },
-    raceFill: {
-      position: 'absolute',
-      left: 0,
-      top: 13,
-      height: 3,
-      borderRadius: 4,
-      backgroundColor: 'rgba(255,255,255,0.6)',
-    },
-    raceLinePage: { backgroundColor: colors.fillStrong },
-    raceFillPage: { backgroundColor: colors.accent },
-    noteMarker: {
-      position: 'absolute',
-      top: 5,
-      width: 18,
-      height: 18,
-      marginLeft: -9,
-      zIndex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: colors.accent,
-      borderRadius: 9,
-      backgroundColor: 'rgba(15,11,10,0.96)',
-    },
-    noteMarkerLocked: {
-      borderColor: 'rgba(255,255,255,0.28)',
-      backgroundColor: 'rgba(15,11,10,0.9)',
-    },
-    noteMarkerPage: { backgroundColor: colors.scaffold },
-    noteMarkerLockedPage: { borderColor: colors.textFaint, backgroundColor: colors.scaffold },
-    racePip: {
-      position: 'absolute',
-      top: 3,
-      width: 22,
-      height: 22,
-      marginLeft: -11,
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: 2,
-      borderWidth: 2,
-      borderColor: 'rgba(13,10,9,0.96)',
-      borderRadius: 11,
-    },
-    racePipPage: { borderColor: colors.scaffold },
-    racePipMe: {
-      zIndex: 3,
-      borderColor: colors.accent,
-      shadowColor: colors.accent,
-      shadowOpacity: 0.5,
-      shadowRadius: 3,
-    },
-    raceFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-    },
-    listeningCopy: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-    },
-    openClubCopy: { fontWeight: '800' },
     // Stays in flow so it contributes height to its bottom-anchored parent.
     // Going absolute here collapsed the parent to zero height, which put the
     // composer outside its parent's bounds - where Android delivers no touches.
