@@ -996,6 +996,41 @@ input {
     rotate: 26deg;
   }
 }
+/* Layered scenes: pictures drawn once, live SVG only where something moves. */
+.art.layered > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mobile .poster .art,
+.view .art {
+  will-change: transform, opacity;
+}
+.tw {
+  will-change: opacity;
+}
+.mobile .poster:not(.p0, .p11):after {
+  mix-blend-mode: normal;
+  will-change: translate, rotate;
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .twA {
+    animation: twinkle 3s infinite;
+  }
+  .twB {
+    animation: twinkle 4s -1.5s infinite;
+  }
+}
 @keyframes pulse {
   0%,
   100% {
@@ -1101,6 +1136,7 @@ input {
 }
 .still .words,
 .still .orb,
+.still .tw,
 .still .art,
 .still .illustration,
 .still .spine,
@@ -1151,7 +1187,7 @@ body:has(dialog[open]) main *:after,
 .gallery .tile:not(:hover) .poster:after {
   animation-play-state: paused;
 }
-.gallery .tile:not(:hover) :is(.orb, .measure, .spine, .p5 .illustration rect) {
+.gallery .tile:not(:hover) :is(.orb, .tw, .measure, .spine, .p5 .illustration rect) {
   animation: none;
 }
 .gallery .tile:not(:hover) .spark {
@@ -1323,7 +1359,7 @@ body:has(dialog[open]) main *:after,
 
 `
 const script = String.raw`
-const art = (id, kind = 0) => {
+const art = (id, kind = 0, layered = false) => {
   let seed = 345 + kind,
     rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const [sky, light, mid, far, near, ink] = [
@@ -1405,6 +1441,12 @@ const art = (id, kind = 0) => {
       'currentColor',
     ) +
     '</g></defs>'
+  const head = out
+  // Twinkling stars go in their own layers so a phone can fade the layer
+  // instead of redrawing the whole scene every frame. Grouped like the
+  // .art > circle:nth-child(5n / 3n) rules the flat drawing uses.
+  let twinkleA = '',
+    twinkleB = ''
   let y = kind ? 413 : 150,
     x = kind ? 400 : 426
   out +=
@@ -1416,15 +1458,19 @@ const art = (id, kind = 0) => {
     let a = rand() * 800,
       b = kind ? 200 + rand() * 160 : rand() * 300,
       r = rand() ** 4 * 1.7 + 0.3
-    out +=
-      i % 13
-        ? circle(a, b, r, '#ffebc5ab')
-        : path(
-            'M' + a + ' ' + b + 'q6 -1 6 -10q0 9 6 10q-6 0 -6 10q0 -10 -6 -10',
-            light,
-          )
+    const star = i % 13
+      ? circle(a, b, r, '#ffebc5ab')
+      : path(
+          'M' + a + ' ' + b + 'q6 -1 6 -10q0 9 6 10q-6 0 -6 10q0 -10 -6 -10',
+          light,
+        )
+    out += star
+    if (layered && i % 13) {
+      if ((i + 4) % 3 === 0) twinkleB += star
+      else if ((i + 4) % 5 === 0) twinkleA += star
+    }
   }
-  out += '<g class="orb">' + circle(x, y, kind ? 51 : 75, '#fff1b1')
+  out += '<!--orb--><g class="orb">' + circle(x, y, kind ? 51 : 75, '#fff1b1')
   for (let r of [86, 92, 130, 181])
     out +=
       '<circle cx="' +
@@ -1434,7 +1480,7 @@ const art = (id, kind = 0) => {
       '" r="' +
       r +
       '" stroke="#ffde9680" stroke-width=".8" fill="none"/>'
-  out += '</g>'
+  out += '</g><!--land-->'
   if (kind === 2) {
     out +=
       '<g transform="rotate(-15 400 310)">' +
@@ -1510,6 +1556,7 @@ const art = (id, kind = 0) => {
           'q10 1 15 9q2 -9 16 -13q-12 6 -15 17q-6 -9 -16 -13',
         ink,
       )
+  out += '<!--front-->'
   if (kind) {
     let drawing = ''
     const rect = (x, y, w, h, r, c, s = 'none', sw = 1) =>
@@ -1756,7 +1803,29 @@ const art = (id, kind = 0) => {
         '#ffce73',
       )
   }
-  return out + '</svg>'
+  if (!layered) return out + '</svg>'
+  const body = out.slice(head.length)
+  const [back, rest] = body.split('<!--orb-->')
+  const [orb, rest2] = rest.split('<!--land-->')
+  const [land, front] = rest2.split('<!--front-->')
+  const picture = (inner, cls) =>
+    '<img alt="" class="layer ' +
+    cls +
+    '" src="data:image/svg+xml;charset=utf-8,' +
+    encodeURIComponent(head + inner + '</svg>') +
+    '">'
+  const live = (inner) =>
+    head.replace('class="art" ', '').replace('<svg ', '<svg class="layer" ') + inner + '</svg>'
+  return (
+    '<div class="art layered">' +
+    picture(back, 'sky') +
+    (twinkleA ? picture(twinkleA, 'tw twA') : '') +
+    (twinkleB ? picture(twinkleB, 'tw twB') : '') +
+    live(orb) +
+    picture(land, 'land') +
+    live(front) +
+    '</div>'
+  )
 }
 const data = Object.fromEntries(payload.map((r) => [r.year, r]))
 let year = payload[0].year,
@@ -2222,10 +2291,10 @@ function special(id, i) {
   }
   return a + '</svg>'
 }
-function scene(i) {
+function scene(i, flat = false) {
   if (!i || i === 11) return fireplace()
   let id = 'a' + serial++
-  return i < 7 ? art(id, i) : special(id, i)
+  return i < 7 ? art(id, i, !flat) : special(id, i)
 }
 
 function poster(i) {
@@ -2285,6 +2354,8 @@ const progress = () =>
 document.body.innerHTML = '<main></main><dialog></dialog>'
 const dlg = $('dialog')
 function render() {
+  built.clear()
+  swapping++
   const all = ids()
   const head =
     '<header>' +
@@ -2340,6 +2411,7 @@ function render() {
             '</section>'
           : ''))
   notify({ type: 'opened', year })
+  if (mobile) setTimeout(prebuild, 600)
 }
 function compare() {
   const values = (r) => [
@@ -2423,11 +2495,60 @@ function step(n) {
   const list = ids()
   show(list[(list.indexOf(index) + n + list.length) % list.length])
 }
+// Building a card means decoding its scene pictures. Doing that inside the
+// swap froze the phone for a few frames, so the next card is built off-page,
+// shown once its pictures are decoded, and its neighbours are built ahead.
+const built = new Map()
+let swapping = 0
+function buildCard(i) {
+  const key = year + '-' + i
+  let card = built.get(key)
+  if (!card) {
+    const section = document.createElement('section')
+    section.setAttribute('aria-live', 'polite')
+    section.innerHTML = poster(i) + motion()
+    const ready = Promise.all(
+      [...section.querySelectorAll('img.layer')].map((img) => img.decode().catch(() => {})),
+    )
+    card = { section, ready }
+    built.set(key, card)
+  }
+  return card
+}
+function prebuild() {
+  const list = ids(),
+    at = list.indexOf(index)
+  for (const n of [1, -1]) {
+    const i = list[(at + n + list.length) % list.length]
+    if (i !== index) buildCard(i)
+  }
+}
+function swapCard() {
+  const current = $('main section')
+  if (!current) return render()
+  const token = ++swapping
+  const card = buildCard(index)
+  built.delete(year + '-' + index)
+  const wait = new Promise((r) => setTimeout(r, 160))
+  Promise.race([card.ready, wait]).then(() => {
+    if (token !== swapping) return
+    card.section.querySelectorAll('img[data-cover]').forEach((img) => {
+      if (pictures.has(img.dataset.cover)) img.src = pictures.get(img.dataset.cover)
+    })
+    const motionButton = card.section.querySelector('[data-act="motion"]')
+    if (motionButton) motionButton.outerHTML = motion()
+    $('main section').replaceWith(card.section)
+    document.querySelectorAll('.progress button').forEach((b) => {
+      b.classList.toggle('lit', +b.dataset.act.slice(2) <= index)
+    })
+    setTimeout(prebuild, 400)
+  })
+}
 function show(i) {
   index = i
   if (mobile) {
     dlg.close()
-    render()
+    swapCard()
   } else modal(poster(index) + motion() + '<nav>' + nav() + '</nav>', 'view')
 }
 function change(y) {
@@ -2589,7 +2710,7 @@ async function share() {
     ? hearthImage
     : 'data:image/svg+xml;charset=utf-8,' +
       encodeURIComponent(
-        scene(i).replace('<svg ', '<svg width="1600" height="1040" '),
+        scene(i, true).replace('<svg ', '<svg width="1600" height="1040" '),
       )
   await img.decode()
   ctx.fillStyle = colors[i]
