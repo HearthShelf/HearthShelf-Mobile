@@ -1161,13 +1161,34 @@ body:has(dialog[open]) main *:after,
 .mobile .words p {
   text-wrap: balance;
 }
-.p12 circle[fill="#ffcf80"] {
-  animation: none;
-  opacity: 1;
-  filter: drop-shadow(0 0 4px #ffa359);
+@keyframes book-drop {
+  0% {
+    opacity: 0;
+    transform: translate(28px, -620px) rotate(-14deg);
+    animation-timing-function: cubic-bezier(.42, 0, 1, 1);
+  }
+  22% { opacity: 1; }
+  76% {
+    transform: translateY(0) rotate(0);
+    animation-timing-function: ease-out;
+  }
+  87% {
+    transform: translateY(-8px) rotate(2deg);
+    animation-timing-function: ease-in;
+  }
+  100% { transform: translateY(0); }
 }
-.p12 circle[fill="#ffffff22"] {
-  animation: none;
+.p10 .special {
+  overflow: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .view .falling-book,
+  .mobile .falling-book,
+  .gallery .tile:hover .falling-book {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: book-drop .72s both;
+  }
 }
 @media (max-height: 690px) {
   .mobile .poster:not(.p0) .special {
@@ -1932,6 +1953,104 @@ const colors = [
   '#281a14',
   '#19223d',
 ]
+function authorArt(row, line, text) {
+  const total = row.author.count
+  const colors = ['#803e50', '#295267', '#995434', '#4e466d', '#32625c']
+  const gilt = '#ffcf91'
+  let art = line('M187 450H613', 6)
+  if (total <= 10) {
+    const pitch = Math.min(55, 420 / total)
+    const half = (pitch - 5) / 2
+    for (let j = 0; j < total; j++) {
+      const x = 400 + (j - (total - 1) / 2) * pitch
+      const h = 136 + Math.abs(Math.sin(j * 2)) * 112
+      art += '<g class="spine" style="animation-delay:' + j * 0.07 + 's">' +
+        '<rect x="' + (x - half) + '" y="' + (446 - h) + '" width="' + (2 * half) +
+        '" height="' + h + '" rx="6" fill="' + colors[j % colors.length] +
+        '" stroke="' + gilt + '" stroke-width="2"/>' +
+        line('M' + (x - half + 4) + ' ' + (464 - h) + 'H' + (x + half - 4) +
+          'm0 6H' + (x - half + 4) +
+          'M' + (x - half + 4) + ' 424H' + (x + half - 4) + 'm0 6H' + (x - half + 4), 2) +
+        text(x, 405, j + 1, 22) + '</g>'
+    }
+    return art
+  }
+
+  // Keep the illustration and its export identical, even when reopening a card.
+  const titles = [...(row.authorTitles || [])]
+  let seed = row.year + total
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const left = Math.min(9, Math.ceil(total / 2) + 1)
+  const stacks = [left, Math.min(8, total - left)]
+  const canvas = document.createElement('canvas').getContext('2d')
+  canvas.font = 'bold 17px Georgia, serif'
+  const label = (title, width) => {
+    if (canvas.measureText(title).width <= width) return title
+    const chars = Array.from(title).slice(0, 24)
+    while (chars.length && canvas.measureText(chars.join('') + '…').width > width) chars.pop()
+    return chars.join('').trimEnd() + '…'
+  }
+  for (let side = 0; side < 2; side++) {
+    let y = 447
+    const levels = stacks[side]
+    for (let j = 0; j < levels; j++) {
+      const x = (side ? 505 : 295) + Math.round(random() * 14 - 7)
+      const width = 166 + Math.round(random() * 28)
+      const height = Math.min(36, Math.floor(240 / levels)) + Math.round(random() * 4 - 2)
+      y -= height
+      const tilt = (random() - 0.5) * 1.4
+      const name = j % 2 === side && titles.length
+        ? titles.splice(Math.floor(random() * titles.length), 1)[0] : ''
+      const color = colors[(j * 2 + side + row.year) % colors.length]
+      art += '<g transform="translate(' + (x - width / 2) + ' ' + y + ') rotate(' + tilt + ' ' + width / 2 + ' 0)">' +
+        '<g class="falling-book" style="animation-delay:' + (j * 145 + side * 72) + 'ms">' +
+        '<rect width="' + width + '" height="' + height + '" rx="5" fill="' + color + '" stroke="' + gilt + '" stroke-width="1.6"/>' +
+        line('M4 4H' + (width - 4), 2, '#ffffff36') +
+        line('M4 ' + (height - 4) + 'H' + (width - 4), 4, '#160d203d')
+      for (const edge of [11, 16, width - 16, width - 11])
+        art += line('M' + edge + ' 2V' + (height - 2), 1.5, gilt)
+      if (name) {
+        art += '<g font-weight="bold">' + text(width / 2, height / 2 + 6, escapeText(label(name, width - 43)), 17) + '</g>'
+      } else {
+        art += line('M' + (width / 2 - 40) + ' ' + height / 2 + 'h27m26 0h27', 1.5, gilt) +
+          line('M' + (width / 2 - 6) + ' ' + height / 2 + 'l6 -5 6 5 -6 5Z', 1.6, gilt)
+      }
+      art += '</g></g>'
+    }
+  }
+  return art
+}
+
+function weekdayArt(row, line, text) {
+  const peak = Math.max(...row.weekdays)
+  const base = 416
+  let graph = ''
+  for (let tick = 0; tick <= 4; tick++) {
+    graph += line('M190 ' + (base - tick * 44) + 'H610', tick ? 1 : 2, tick ? '#ffffff29' : '#ffffff73')
+  }
+  row.weekdays.forEach((seconds, day) => {
+    const x = 220 + day * 60
+    const height = peak ? 176 * seconds / peak : 0
+    const y = base - height
+    const best = seconds > 0 && seconds === peak
+    const ink = best ? '#ffcf80' : '#f5efff'
+    const fill = best ? '#ffbf69' : '#b6b1f6'
+    const minutes = Math.round(seconds / 60)
+    const value = minutes >= 60 ? Math.floor(minutes / 60) + 'h' : runtime(seconds)
+    graph += '<g class="weekday" font-weight="' + (best ? 'bold' : 'normal') + '">'
+    if (height) {
+      const r = Math.min(height, 8)
+      graph += '<path fill="' + fill + '" d="M' + (x - 16) + ' ' + base + 'V' + (y + r) +
+        'q0 -' + r + ' ' + r + ' -' + r + 'h' + (32 - 2 * r) + 'q' + r + ' 0 ' + r + ' ' + r + 'V' + base + 'Z"/>'
+    }
+    const remainder = minutes >= 60 && minutes % 60
+    graph += text(x, y - (remainder ? 29 : 10), value, value.length > 4 ? 16 : 19, ink)
+    if (remainder) graph += text(x, y - 10, remainder + 'm', 16, ink)
+    graph += text(x, 448, ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'][day], 22, ink) + '</g>'
+  })
+  return graph
+}
+
 function special(id, i) {
   let accent = [
     '#ffba60',
@@ -1988,7 +2107,7 @@ function special(id, i) {
   for (let j = 0; j < 110; j++) {
     let x = 400 + Math.sin(j * 7.4) * 310,
       y = 140 + ((j * 73) % 374)
-    if (Math.abs(x - 400) > 186) a += dot(x, y, 1.2 + (j % 3), accent, j * 0.27)
+    if (Math.abs(x - 400) > (i === 12 ? 222 : 186)) a += dot(x, y, 1.2 + (j % 3), accent, j * 0.27)
   }
   if (i === 7 || i === 8) {
     let mins = lengths(year)[i - 7] / 60
@@ -2039,70 +2158,9 @@ function special(id, i) {
         )
     })
   } else if (i === 10) {
-    let n = Math.min(data[year].author.count, 7),
-      w = 55
-    for (let j = 0; j < n; j++) {
-      let x = 400 + (j - (n - 1) / 2) * w,
-        h = 136 + Math.abs(Math.sin(j * 2)) * 112
-      a +=
-        '<g class="spine" style="animation-delay:' +
-        j * 0.09 +
-        's"><rect x="' +
-        (x - 25) +
-        '" y="' +
-        (446 - h) +
-        '" width="50" height="' +
-        h +
-        '" rx="6" fill="' +
-        ['#894453', '#325361', '#965b34'][j % 3] +
-        '" stroke="' +
-        accent +
-        '" stroke-width="2"/>' +
-        line(
-          'M' +
-            (x - 20) +
-            ' ' +
-            (464 - h) +
-            'h40m-40 6h40M' +
-            (x - 20) +
-            ' 424h40m-40 6h40',
-          2,
-        ) +
-        text(x, 405, j + 1, 23) +
-        '</g>'
-    }
-    a += line('M187 450H613', 6)
+    a += authorArt(data[year], line, text)
   } else if (i === 12) {
-    let day = data[year].weekday
-    let weekdays = [
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ]
-    weekdays.forEach((d, j) => {
-      let x = 238 + j * 54
-      for (let k = 0; k < 8; k++)
-        a += dot(
-          x,
-          388 - k * 24,
-          7,
-          d === day
-            ? '#ffcf80'
-            : k <
-                Math.round(
-                  (8 * data[year].weekdays[j]) /
-                    Math.max(...data[year].weekdays),
-                )
-              ? accent
-              : '#ffffff22',
-          j * 0.23 + k * 0.08,
-        )
-      a += text(x, 438, d.slice(0, 2), 22, d === day ? '#ffcf80' : '#fff3de')
-    })
+    a += weekdayArt(data[year], line, text)
   }
   return a + '</svg>'
 }
