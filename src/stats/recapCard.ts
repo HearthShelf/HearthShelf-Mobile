@@ -14,6 +14,7 @@ import { Asset } from 'expo-asset'
 import { File, Paths } from 'expo-file-system'
 import { recapHeadline, type ListeningRecap } from '@hearthshelf/core'
 import { coverUrl } from '@/api/abs'
+import { FLAME_PATHS } from '@/ui/FlameLogo'
 
 export const RECAP_WIDTH = 1080
 export const RECAP_HEIGHT = 1350
@@ -22,6 +23,8 @@ const EMBER = '#e0894a'
 const TEXT = '#f4f1ea'
 const MUTED = 'rgba(244, 241, 234, 0.62)'
 const PANEL = 'rgba(244, 241, 234, 0.07)'
+const HEARTH = '#bd863f'
+const SHELF = '#f0e6d6'
 
 const KIND_TITLE: Record<ListeningRecap['period']['kind'], string> = {
   year: 'MY YEAR IN LISTENING',
@@ -30,7 +33,7 @@ const KIND_TITLE: Record<ListeningRecap['period']['kind'], string> = {
 }
 
 type Face = SkTypeface | null
-let faces: Promise<{ serif: Face; sans: Face; sansRegular: Face }> | null = null
+let faces: Promise<{ serif: Face; serifRegular: Face; sans: Face; sansRegular: Face }> | null = null
 
 async function loadFace(mod: number) {
   const asset = Asset.fromModule(mod)
@@ -43,9 +46,15 @@ function typefaces() {
   if (!faces) {
     faces = Promise.all([
       loadFace(require('../../assets/fonts/LibreBaskerville-Bold.ttf')),
+      loadFace(require('../../assets/fonts/LibreBaskerville-Regular.ttf')),
       loadFace(require('../../assets/fonts/Inter-Bold.ttf')),
       loadFace(require('../../assets/fonts/Inter-Regular.ttf')),
-    ]).then(([serif, sans, sansRegular]) => ({ serif, sans, sansRegular }))
+    ]).then(([serif, serifRegular, sans, sansRegular]) => ({
+      serif,
+      serifRegular,
+      sans,
+      sansRegular,
+    }))
     faces.catch(() => {
       faces = null
     })
@@ -86,27 +95,96 @@ async function loadCover(itemId: string): Promise<SkImage | null> {
   }
 }
 
-function tiles(recap: ListeningRecap): Array<{ label: string; value: string }> {
-  const out = [
-    { label: 'Books finished', value: String(recap.booksFinished) },
-    { label: 'Days listened', value: String(recap.activeDays) },
+export type RecapTileKey = 'books' | 'days' | 'streak' | 'month' | 'weekday' | 'biggest'
+
+export interface RecapTile {
+  key: RecapTileKey
+  label: string
+  value: string
+}
+
+export const MAX_RECAP_TILES = 4
+
+/** Every stat tile this recap can show, in their default order. */
+export function recapTiles(recap: ListeningRecap): RecapTile[] {
+  const out: RecapTile[] = [
+    { key: 'books', label: 'Books finished', value: String(recap.booksFinished) },
+    { key: 'days', label: 'Days listened', value: String(recap.activeDays) },
     {
+      key: 'streak',
       label: 'Longest streak',
       value: `${recap.longestStreak} ${recap.longestStreak === 1 ? 'day' : 'days'}`,
     },
   ]
-  if (recap.busiestMonth) out.push({ label: 'Busiest month', value: recap.busiestMonth })
-  else out.push({ label: 'Favourite day', value: recap.favouriteWeekday ?? '-' })
+  if (recap.busiestMonth)
+    out.push({ key: 'month', label: 'Busiest month', value: recap.busiestMonth })
+  if (recap.favouriteWeekday)
+    out.push({ key: 'weekday', label: 'Favourite day', value: recap.favouriteWeekday })
+  if (recap.biggestDay)
+    out.push({
+      key: 'biggest',
+      label: `Biggest day (${dayLabel(recap.biggestDay.date)})`,
+      value: hm(recap.biggestDay.seconds),
+    })
   return out
+}
+
+export interface RecapCardOptions {
+  /** Tiles to draw, up to four. Defaults to the first four available. */
+  tiles?: RecapTileKey[]
+  /** Draw the covers of books finished in the period. Default true. */
+  covers?: boolean
+}
+
+/** The HearthShelf lockup (flame + two-tone wordmark), centred on `cx`. */
+function drawWordmark(
+  canvas: SkCanvas,
+  cx: number,
+  baseline: number,
+  size: number,
+  regular: SkTypeface,
+  bold: SkTypeface,
+) {
+  const light = Skia.Font(regular, size)
+  const heavy = Skia.Font(bold, size)
+  const a = light.measureText('Hearth').width
+  const b = heavy.measureText('Shelf').width
+  const markH = size * 1.25
+  const markW = (markH * 220) / 243
+  const gap = size * 0.32
+  let x = cx - (markW + gap + a + b) / 2
+  const gold = Skia.Paint()
+  gold.setAntiAlias(true)
+  gold.setShader(
+    Skia.Shader.MakeLinearGradient(
+      { x: 58, y: 12 },
+      { x: 166, y: 232 },
+      [Skia.Color('#E8B866'), Skia.Color('#C99543'), Skia.Color('#A66E27')],
+      [0, 0.48, 1],
+      TileMode.Clamp,
+    ),
+  )
+  canvas.save()
+  canvas.translate(x, baseline - size * 0.98)
+  canvas.scale(markW / 220, markH / 243)
+  for (const d of FLAME_PATHS) {
+    const path = Skia.Path.MakeFromSVGString(d)
+    if (path) canvas.drawPath(path, gold)
+  }
+  canvas.restore()
+  x += markW + gap
+  text(canvas, 'Hearth', x, baseline, light, HEARTH)
+  text(canvas, 'Shelf', x + a, baseline, heavy, SHELF)
 }
 
 /** Renders the card. Returns the PNG as base64 (for a preview) plus a file in the
  *  cache folder ready for the share sheet. */
 export async function renderRecapCard(
   recap: ListeningRecap,
+  options: RecapCardOptions = {},
 ): Promise<{ base64: string; uri: string }> {
-  const { serif, sans, sansRegular } = await typefaces()
-  if (!serif || !sans || !sansRegular) throw new Error('Could not load fonts')
+  const { serif, serifRegular, sans, sansRegular } = await typefaces()
+  if (!serif || !serifRegular || !sans || !sansRegular) throw new Error('Could not load fonts')
   const surface = Skia.Surface.MakeOffscreen(RECAP_WIDTH, RECAP_HEIGHT)
   if (!surface) throw new Error('Could not create an image')
   const canvas = surface.getCanvas()
@@ -148,28 +226,24 @@ export async function renderRecapCard(
   const gap = 24
   const tileW = (RECAP_WIDTH - pad * 2 - gap) / 2
   const tileH = 150
-  tiles(recap).forEach((t, i) => {
+  const all = recapTiles(recap)
+  const picked = (options.tiles ? all.filter((t) => options.tiles!.includes(t.key)) : all).slice(
+    0,
+    MAX_RECAP_TILES,
+  )
+  picked.forEach((t, i) => {
+    const wide = picked.length % 2 === 1 && i === picked.length - 1
     const x = pad + (i % 2) * (tileW + gap)
+    const w = wide ? RECAP_WIDTH - pad * 2 : tileW
     const y = 570 + Math.floor(i / 2) * (tileH + gap)
-    canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, tileW, tileH), 26, 26), paint(PANEL))
+    canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, w, tileH), 26, 26), paint(PANEL))
     text(canvas, t.label, x + 32, y + 52, font(sansRegular, 28), MUTED)
     text(canvas, t.value, x + 32, y + 118, font(serif, 54), TEXT)
   })
 
-  let y = 570 + 2 * (tileH + gap) + 40
-  if (recap.biggestDay) {
-    text(
-      canvas,
-      `Biggest day: ${dayLabel(recap.biggestDay.date)}, ${hm(recap.biggestDay.seconds)}`,
-      pad,
-      y,
-      font(sansRegular, 30),
-      MUTED,
-    )
-    y += 40
-  }
+  let y = 570 + Math.ceil(picked.length / 2) * (tileH + gap) + 16
 
-  const ids = recap.finishedItemIds.slice(0, 5)
+  const ids = options.covers === false ? [] : recap.finishedItemIds.slice(0, 5)
   if (ids.length) {
     y += 24
     text(
@@ -202,8 +276,7 @@ export async function renderRecapCard(
     })
   }
 
-  text(canvas, 'HearthShelf', pad, RECAP_HEIGHT - 70, font(sansRegular, 28), MUTED)
-  canvas.drawCircle(RECAP_WIDTH - pad - 10, RECAP_HEIGHT - 80, 10, paint(EMBER))
+  drawWordmark(canvas, RECAP_WIDTH / 2, RECAP_HEIGHT - 72, 44, serifRegular, serif)
 
   surface.flush()
   const image = surface.makeImageSnapshot()

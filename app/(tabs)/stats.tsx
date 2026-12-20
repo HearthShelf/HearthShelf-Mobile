@@ -74,7 +74,7 @@ import { useBackHandler } from '@/ui/useBackHandler'
 import { adaptiveContentMaxWidth } from '@/ui/responsive'
 import { Skeleton, SkeletonRow, EmptyState, ErrorState } from '@/ui/states'
 import { OfflineSplash } from '@/ui/OfflineSplash'
-import { RecapShareCard } from '@/stats/RecapShareCard'
+import { RecapShareButton } from '@/stats/RecapShareCard'
 import { breadcrumb } from '@/lib/crashLog'
 import { useIsOffline } from '@/api/useIsOffline'
 
@@ -419,11 +419,14 @@ export default function StatsTab() {
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />
         }
       >
-        <View>
-          <AppText variant="eyebrow" color={colors.textMuted}>
-            Insights
-          </AppText>
-          <AppText variant="hero">Your stats</AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing.md }}>
+          <View style={{ flex: 1 }}>
+            <AppText variant="eyebrow" color={colors.textMuted}>
+              Insights
+            </AppText>
+            <AppText variant="hero">Your stats</AppText>
+          </View>
+          {hasAnyListening && <RecapShareButton />}
         </View>
 
         <YearReview />
@@ -435,7 +438,6 @@ export default function StatsTab() {
               <HeroTotal stats={stats} styles={styles} colors={colors} />
             </View>
             <StatTiles stats={stats} styles={styles} colors={colors} />
-            <RecapShareCard />
           </>
         ) : (
           <EmptyState
