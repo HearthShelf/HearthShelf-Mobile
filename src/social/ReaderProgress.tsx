@@ -24,6 +24,7 @@ interface ReaderPip {
   name: string
   fraction: number
   me: boolean
+  finished: boolean
 }
 
 export function readerFraction(reader: HSReaderProgress): number | null {
@@ -52,7 +53,15 @@ function readerPips(
         ? clampFraction(position, duration)
         : readerFraction(reader)
     if (fraction == null) return []
-    return [{ id: reader.userId, name: reader.username, fraction, me: isMe }]
+    return [
+      {
+        id: reader.userId,
+        name: reader.username,
+        fraction,
+        me: isMe,
+        finished: !isMe && !!reader.isFinished,
+      },
+    ]
   })
   pips.sort((a, b) => a.fraction - b.fraction)
   if (pips.length <= maxPips) return pips
@@ -63,7 +72,8 @@ function readerPips(
   return visible.sort((a, b) => a.fraction - b.fraction)
 }
 
-/** "2 ahead · 1 behind" relative to the current reader's live position. */
+/** "2 ahead · 1 behind" relative to the current reader's live position, with
+ *  people who finished the book counted on their own ("· 1 finished"). */
 export function readerProgressContext(
   readers: HSReaderProgress[],
   position: number,
@@ -74,17 +84,29 @@ export function readerProgressContext(
   const mine = clampFraction(position, duration)
   let ahead = 0
   let behind = 0
+  let finished = 0
   for (const reader of readers) {
     if (reader.userId === meId) continue
+    if (reader.isFinished) {
+      finished++
+      continue
+    }
     const fraction = readerFraction(reader)
     if (fraction == null) continue
     if (fraction > mine + 0.002) ahead++
     else if (fraction < mine - 0.002) behind++
   }
-  if (ahead && behind) return `${ahead} ahead · ${behind} behind`
-  if (ahead) return `${ahead} ${ahead === 1 ? 'reader' : 'readers'} ahead`
-  if (behind) return `Ahead of ${behind} ${behind === 1 ? 'reader' : 'readers'}`
-  return 'Reading together here'
+  const place =
+    ahead && behind
+      ? `${ahead} ahead · ${behind} behind`
+      : ahead
+        ? `${ahead} ${ahead === 1 ? 'reader' : 'readers'} ahead`
+        : behind
+          ? `Ahead of ${behind} ${behind === 1 ? 'reader' : 'readers'}`
+          : null
+  const done = finished ? `${finished} finished` : null
+  if (place && done) return `${place} · ${done}`
+  return place ?? done ?? 'Reading together here'
 }
 
 function NoteMarkers({
@@ -212,8 +234,17 @@ export function ReaderProgressRail({
             onPage && styles.pipPage,
             pip.me && styles.pipMe,
           ]}
+          accessible={pip.finished}
+          accessibilityLabel={pip.finished ? `${pip.name} finished the book` : undefined}
         >
-          <Avatar uri={avatarUrl(pip.id)} size={18} name={pip.name} />
+          <View style={pip.finished && styles.pipFinishedFace}>
+            <Avatar uri={avatarUrl(pip.id)} size={18} name={pip.name} />
+          </View>
+          {pip.finished ? (
+            <View style={[styles.finishedBadge, onPage && styles.finishedBadgePage]}>
+              <Icon name={icons.check} size={8} color={colors.onAccent} />
+            </View>
+          ) : null}
         </View>
       ))}
     </View>
@@ -398,6 +429,22 @@ const makeStyles = (colors: Palette) =>
       borderRadius: 11,
     },
     pipPage: { borderColor: colors.scaffold },
+    // Finished readers sit at the end, a step back from the people still reading.
+    pipFinishedFace: { opacity: 0.62 },
+    finishedBadge: {
+      position: 'absolute',
+      right: -5,
+      bottom: -4,
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.accent,
+      borderWidth: 1.5,
+      borderColor: 'rgba(13,10,9,0.96)',
+    },
+    finishedBadgePage: { borderColor: colors.scaffold },
     pipMe: {
       zIndex: 3,
       borderColor: colors.accent,

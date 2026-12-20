@@ -1,8 +1,9 @@
 /**
  * "Also reading this": shown on the player when other people on the server are
- * partway through the playing book and no club of yours is reading it. Tapping
- * it offers to start a club with them, or to open their profile - the nudge that
- * turns "oh, you're on this one too?" into reading together.
+ * partway through the playing book, or finished it recently, and no club of
+ * yours is reading it. Tapping it offers to start a club with the people still
+ * reading, or to open anyone's profile - the nudge that turns "oh, you're on
+ * this one too?" into reading together.
  */
 import { useCallback, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -65,11 +66,25 @@ export function PlayerCoReadersStrip({
   const sheetRef = useRef<SheetRef>(null)
   const [busy, setBusy] = useState(false)
 
+  const reading = readers.filter((r) => !r.isFinished)
+  const finished = readers.filter((r) => r.isFinished)
   const names = readers.map((r) => r.username)
-  const listening = readers.find((r) => r.listeningNow)
+  const readingNames = reading.map((r) => r.username)
+  const finishedNames = finished.map((r) => r.username)
+  const listening = reading.find((r) => r.listeningNow)
   const rail = withMe(readers, position, duration)
   const context = readerProgressContext(rail, position, duration)
   const count = readers.length
+  const onlyFinished = reading.length === 0
+  const title = onlyFinished ? 'Already read this' : 'Also reading this'
+  const summary = [
+    reading.length
+      ? `${joinNames(readingNames)} ${reading.length === 1 ? 'is' : 'are'} partway through this book too.`
+      : null,
+    finished.length ? `${joinNames(finishedNames)} finished it.` : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   const startClub = useCallback(async () => {
     if (busy) return
@@ -81,9 +96,10 @@ export function PlayerCoReadersStrip({
       onToast('Could not start the club')
       return
     }
+    // Only the people reading along: anyone who finished can join later.
     const results = await inviteClubUsers(
       club.id,
-      readers.map((r) => r.userId),
+      reading.map((r) => r.userId),
     )
     setBusy(false)
     sheetRef.current?.dismiss()
@@ -91,11 +107,11 @@ export function PlayerCoReadersStrip({
     const invited = results.filter((r) => r.invited).length
     onToast(
       invited > 0
-        ? `Started ${club.name} and invited ${joinNames(names)}`
+        ? `Started ${club.name} and invited ${joinNames(readingNames)}`
         : `Started ${club.name}. Invite people from the club page.`,
     )
     router.push(`/club/${encodeURIComponent(club.id)}?from=now`)
-  }, [bookTitle, busy, itemId, names, onToast, readers, router])
+  }, [bookTitle, busy, itemId, onToast, reading, readingNames, router])
 
   const openProfile = useCallback(
     (userId: string) => {
@@ -109,35 +125,45 @@ export function PlayerCoReadersStrip({
     <>
       <ReaderProgressCard
         icon={icons.club}
-        title="Also reading this"
+        title={title}
         count={`${count} ${count === 1 ? 'other' : 'others'}`}
         readers={rail}
         position={position}
         duration={duration}
-        accessibilityLabel={`${joinNames(names)} ${count === 1 ? 'is' : 'are'} also reading this book. ${context}`}
-        accessibilityHint="Start a book club with them or see their profile"
-        footer={listening ? `${listening.username} is listening now` : context}
-        footerRight={<ReaderProgressLink label="Read together ›" />}
+        accessibilityLabel={`${summary} ${context}`}
+        accessibilityHint={
+          onlyFinished ? 'See their profile' : 'Start a book club with them or see their profile'
+        }
+        footer={
+          listening
+            ? `${listening.username} is listening now`
+            : onlyFinished
+              ? `${joinNames(finishedNames)} finished it`
+              : context
+        }
+        footerRight={<ReaderProgressLink label={onlyFinished ? 'Say hi ›' : 'Read together ›'} />}
         onPress={() => {
           haptics.select()
           sheetRef.current?.present()
         }}
       />
-      <Sheet ref={sheetRef} kicker="Also reading this" title={joinNames(names)}>
+      <Sheet ref={sheetRef} kicker={title} title={joinNames(names)}>
         <View style={styles.body}>
           <AppText variant="meta" color={colors.textMuted}>
-            {count === 1 ? 'They are' : 'They are all'} partway through this book too.
+            {summary}
           </AppText>
-          <ActionRow
-            icon={icons.club}
-            label={busy ? 'Starting club…' : `Start a book club with ${joinNames(names)}`}
-            disabled={busy}
-            onPress={() => void startClub()}
-          />
+          {reading.length ? (
+            <ActionRow
+              icon={icons.club}
+              label={busy ? 'Starting club…' : `Start a book club with ${joinNames(readingNames)}`}
+              disabled={busy}
+              onPress={() => void startClub()}
+            />
+          ) : null}
           {readers.map((reader) => (
             <ActionRow
               key={reader.userId}
-              icon={icons.person}
+              icon={reader.isFinished ? icons.checkCircle : icons.person}
               label={`View ${reader.username}'s profile`}
               chevron
               onPress={() => openProfile(reader.userId)}
