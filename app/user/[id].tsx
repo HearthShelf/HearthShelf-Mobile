@@ -15,6 +15,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import type { HSProfileResponse, HSProfileListen, HSProfileBook } from '@hearthshelf/core'
 import { coverHue, formatDuration } from '@hearthshelf/core'
 import { getProfile } from '@/api/social'
+import { ContactLinks } from '@/social/ContactLinks'
 import { avatarUrl, coverUrl } from '@/api/abs'
 import { Screen, Centered, AppText, Avatar, Cover, IconButton, Loading } from '@/ui/primitives'
 import { EmptyState, ErrorState } from '@/ui/states'
@@ -213,6 +214,9 @@ export default function UserProfileScreen() {
             </AppText>
           </View>
         </View>
+        {profile.contacts && profile.contacts.length > 0 && (
+          <ContactLinks links={profile.contacts} />
+        )}
 
         {profile.listeningShared && profile.listening && (
           <ListeningHero

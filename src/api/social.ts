@@ -17,6 +17,7 @@ import type {
   LeaderboardWindow,
 } from '@hearthshelf/core'
 import { getSession } from './session'
+import { normalizeContactLinks } from '@hearthshelf/core'
 import { fetchWithTimeout } from './fetchWithTimeout'
 
 const UNAVAILABLE_LEADERBOARD: HSLeaderboardResponse = { available: false, me: null, entries: [] }
@@ -135,7 +136,9 @@ export async function getProfile(userId: string): Promise<ProfileResult> {
     if (!res.ok) return { status: 'unavailable' }
     const data = (await res.json()) as HSProfileResponse
     if (!data || data.available !== true) return { status: 'unavailable' }
-    return { status: 'ok', profile: data }
+    // Re-cleaned: a chip opens a URL built from this, so nothing may become a
+    // link the shared grammar would refuse.
+    return { status: 'ok', profile: { ...data, contacts: normalizeContactLinks(data.contacts) } }
   } catch {
     return { status: 'unreachable' }
   }

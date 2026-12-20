@@ -71,6 +71,7 @@ export default function SettingsLayout() {
           <Stack.Screen name="storage" options={{ title: 'Downloads & storage' }} />
           <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
           <Stack.Screen name="community" options={{ title: 'Sharing & clubs' }} />
+          <Stack.Screen name="contacts" options={{ title: 'Contact links' }} />
           <Stack.Screen name="reading" options={{ title: 'Reading' }} />
           <Stack.Screen name="integrations" options={{ title: 'Integrations' }} />
           <Stack.Screen name="account" options={{ title: 'Account' }} />

@@ -158,6 +158,23 @@ const GROUPS: { label: string; items: MenuItemEx[] }[] = [
         keywords: ['share', 'clubs', 'notes', 'pops', 'search', 'beyond your library'],
       },
       {
+        icon: 'alternate-email',
+        title: 'Contact links',
+        desc: 'Your Discord and other handles, and which servers see them.',
+        href: '/settings/contacts',
+        keywords: [
+          'discord',
+          'bluesky',
+          'mastodon',
+          'storygraph',
+          'goodreads',
+          'email',
+          'message',
+          'reach me',
+          'profile',
+        ],
+      },
+      {
         icon: 'hub',
         title: 'Integrations',
         desc: 'Hardcover, Goodreads import, external links.',

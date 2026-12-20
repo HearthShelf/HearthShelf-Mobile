@@ -9,6 +9,7 @@
 import { CONTROL_PLANE_URL } from '@/lib/config'
 import { breadcrumb } from '@/lib/crashLog'
 import { fetchWithTimeout } from './fetchWithTimeout'
+import type { HSContactLink, HSContactSettings } from '@hearthshelf/core'
 
 // `forceRefresh` asks the caller to bypass Clerk's token cache and mint a fresh
 // JWT (getToken({ skipCache: true })). Used to retry a 401 exactly once: on a
@@ -286,4 +287,37 @@ export async function resolveShareLink(id: string): Promise<SharedBookResponse |
   if (res.status === 404) return null
   if (!res.ok) throw new ApiError(res.status, res.statusText)
   return (await res.json()) as SharedBookResponse
+}
+
+// --- Contact links ("find me elsewhere") -----------------------------------
+// One list per account, shown only on the linked servers the user switches on.
+// See HearthShelf-WebApp/control-plane/migrations/0021_contact_links.sql.
+
+/** My contact links and, per linked server, whether they show there. */
+export async function fetchContactSettings(getToken: GetToken): Promise<HSContactSettings> {
+  return request<HSContactSettings>(getToken, '/account/contacts')
+}
+
+/** Replace my contact links. The reply is what the control plane kept. */
+export async function saveContactLinks(
+  getToken: GetToken,
+  links: HSContactLink[],
+): Promise<HSContactSettings> {
+  return request<HSContactSettings>(getToken, '/account/contacts', {
+    method: 'PUT',
+    body: JSON.stringify({ links }),
+  })
+}
+
+/** Show or hide my contact links on one linked server. */
+export async function setContactShare(
+  getToken: GetToken,
+  serverId: string,
+  shared: boolean,
+): Promise<HSContactSettings> {
+  return request<HSContactSettings>(
+    getToken,
+    `/account/contacts/servers/${encodeURIComponent(serverId)}`,
+    { method: 'PUT', body: JSON.stringify({ shared }) },
+  )
 }
