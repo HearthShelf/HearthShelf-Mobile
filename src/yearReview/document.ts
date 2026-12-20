@@ -1,4 +1,5 @@
 import type { ReviewYear } from './model'
+import { wordmarkFontFace } from './wordmarkFont'
 
 // Offline document shared by the mobile WebView and the sandboxed web frame.
 // Only presentation data crosses the boundary. Never include a token or cover URL.
@@ -11,7 +12,8 @@ export function reviewDocument(years: ReviewYear[], hearth: string, mobile: bool
   ).replaceAll('<', '\\u003c')
   const image = JSON.stringify(hearth).replaceAll('<', '\\u003c')
   return (
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>' +
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>' +
+    wordmarkFontFace +
     style +
     '</style><body class="' +
     (mobile ? (home ? 'mobile from-home' : 'mobile') : 'desktop') +
@@ -67,10 +69,17 @@ header {
   gap: 12px;
 }
 strong {
-  font: bold 26px var(--serif);
+  font: 26px "HS Wordmark", var(--serif);
   margin-right: auto;
-  letter-spacing: -1px;
   gap: 9px;
+}
+.wm span {
+  font-weight: 400;
+  color: #bd863f;
+}
+.wm b {
+  font-weight: 700;
+  color: #f0e6d6;
 }
 strong img {
   width: 32px;
@@ -1569,7 +1578,42 @@ const art = (id, kind = 0) => {
           '#fff9cb',
         )
     }
-    if (kind === 4) {
+    const label = (x, y, t, c, size, anchor = 'middle', weight = 600) =>
+      '<text x="' +
+      x +
+      '" y="' +
+      y +
+      '" fill="' +
+      c +
+      '" font-size="' +
+      size +
+      '" font-weight="' +
+      weight +
+      '" text-anchor="' +
+      anchor +
+      '" font-family="Inter,Arial,sans-serif">' +
+      t +
+      '</text>'
+    const panel = (x, y, w, h) => rect(x, y, w, h, 22, '#0b1019', light, 1).replace('/>', ' fill-opacity=".62" stroke-opacity=".35"/>')
+    if (kind === 4 && data[year].rating) {
+      const counts = data[year].rating.counts,
+        most = Math.max(...counts)
+      drawing += '<g>' + panel(222, 226, 356, 262)
+      for (let k = 4; k >= 0; k--) {
+        const y = 256 + (4 - k) * 46,
+          w = most ? (196 * counts[k]) / most : 0
+        drawing +=
+          label(262, y + 23, k + 1, light, 22, 'end', 700) +
+          path(
+            'M' + 276 + ' ' + (y + 8) + 'l3.5 7 7.7 1.1-5.6 5.4 1.3 7.7-6.9-3.6-6.9 3.6 1.3-7.7-5.6-5.4 7.7-1.1z',
+            light,
+          ) +
+          rect(300, y + 4, 196, 26, 9, '#ffffff', 'none').replace('/>', ' fill-opacity=".08"/>') +
+          (w ? rect(300, y + 4, Math.max(w, 10), 26, 9, k === 4 ? light : mid, light, 1) : '') +
+          label(552, y + 24, counts[k], '#fff6de', 22, 'end', 700)
+      }
+      drawing += '</g>'
+    } else if (kind === 4) {
       for (let i = -2; i <= 2; i++) {
         let d = ''
         for (let j = 0; j < 10; j++) {
@@ -1605,23 +1649,28 @@ const art = (id, kind = 0) => {
       drawing += '</g>'
     }
     if (kind === 5) {
+      const months = data[year].calendar,
+        max = Math.max(...months),
+        peak = months.indexOf(max)
+      drawing += panel(222, 196, 356, 300)
+      drawing += path('M240 452h320', 'none', light, 1.5).replace('/>', ' stroke-opacity=".5"/>')
       for (let i = 0; i < 12; i++) {
-        let months = data[year].calendar,
-          max = Math.max(...months),
-          peak = months.indexOf(max),
-          h = (211 * months[i]) / max
-        if (!h) continue
-        drawing += rect(
-          246 + i * 26,
-          457 - h,
-          18,
-          h,
-          8,
-          i === peak ? light : mid,
-          light,
-          1,
-        )
+        const h = max ? (190 * months[i]) / max : 0,
+          x = 246 + i * 26
+        drawing +=
+          (h ? rect(x, 452 - h, 18, h, 6, i === peak ? light : mid, light, 1) : '') +
+          label(x + 9, 478, 'JFMAMJJASOND'[i], i === peak ? light : '#fff6de', 15, 'middle', i === peak ? 700 : 500)
       }
+      if (max)
+        drawing += label(
+          Math.min(Math.max(255 + peak * 26, 270), 530),
+          452 - 190 - 14,
+          runtime(max),
+          light,
+          18,
+          'middle',
+          700,
+        )
     }
     if (kind === 6) {
       drawing =
@@ -1755,11 +1804,17 @@ function cards() {
       count(r.streak, 'day'),
       'Your longest run of listening days.',
     ],
-    f && [
-      f.stars ? 'A five-star read' : 'Last book finished',
-      f.title || 'Last page turned',
-      f.author ? 'By ' + f.author : 'Finished in ' + year,
-    ],
+    r.rating
+      ? [
+          'Your ratings',
+          r.rating.average.toFixed(1) + ' stars',
+          'Your average across ' + count(r.rating.rated, 'rated book') + '.',
+        ]
+      : f && [
+          'Last book finished',
+          f.title || 'Last page turned',
+          f.author ? 'By ' + f.author : 'Finished in ' + year,
+        ],
     r.month && [
       'Busiest month',
       r.month,
@@ -1914,8 +1969,11 @@ const years = (value, exclude) =>
     )
     .join('') +
   '</select></label>'
+const flame = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMjAgMjQzIiB3aWR0aD0iMjIwIiBoZWlnaHQ9IjI0MyIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJGbGFtZSBsb2dvIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iZmxhbWVHb2xkIiB4MT0iNTgiIHkxPSIxMiIgeDI9IjE2NiIgeTI9IjIzMiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNFOEI4NjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIwLjQ4IiBzdG9wLWNvbG9yPSIjQzk5NTQzIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI0E2NkUyNyIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHBhdGggZD0iTSAxMDcuMDAgMTEuMDAgQyAxMDMuMzMgOS4zMywgMTA3LjY3IDIxLjUwLCAxMDcuMDAgMjYuMDAgQyAxMDYuMzMgMzAuNTAsIDEwNy4xNyAzMC42NywgMTAzLjAwIDM4LjAwIEMgOTguODMgNDUuMzMsIDg1LjMzIDYyLjUwLCA4Mi4wMCA3MC4wMCBDIDc4LjY3IDc3LjUwLCA4MS4xNyA3OC42NywgODMuMDAgODMuMDAgQyA4NC44MyA4Ny4zMywgOTIuMDAgOTIuMDAsIDkzLjAwIDk2LjAwIEMgOTQuMDAgMTAwLjAwLCA5MS4xNyAxMDMuMzMsIDg5LjAwIDEwNy4wMCBDIDg2LjgzIDExMC42NywgODIuNjcgMTE2LjUwLCA4MC4wMCAxMTguMDAgQyA3Ny4zMyAxMTkuNTAsIDc0LjY3IDEyMC41MCwgNzMuMDAgMTE2LjAwIEMgNzEuMzMgMTExLjUwLCA3Mi4wMCA5OC4wMCwgNzAuMDAgOTEuMDAgQyA2OC4wMCA4NC4wMCwgNjUuODMgNjguMTcsIDYxLjAwIDc0LjAwIEMgNTYuMTcgNzkuODMsIDQ1LjE3IDExMy4wMCwgNDEuMDAgMTI2LjAwIEMgMzYuODMgMTM5LjAwLCAzNi41MCAxNDMuNTAsIDM2LjAwIDE1Mi4wMCBDIDM1LjUwIDE2MC41MCwgMzYuMzMgMTY5LjMzLCAzOC4wMCAxNzcuMDAgQyAzOS42NyAxODQuNjcsIDQxLjMzIDE5MC42NywgNDYuMDAgMTk4LjAwIEMgNTAuNjcgMjA1LjMzLCA1OS4zMyAyMTUuMzMsIDY2LjAwIDIyMS4wMCBDIDcyLjY3IDIyNi42NywgODIuMzMgMjMwLjMzLCA4Ni4wMCAyMzIuMDAgQyA4OS42NyAyMzMuNjcsIDg5LjMzIDIzMy4xNywgODguMDAgMjMxLjAwIEMgODYuNjcgMjI4LjgzLCA4MC44MyAyMjQuMTcsIDc4LjAwIDIxOS4wMCBDIDc1LjE3IDIxMy44MywgNzIuMDAgMjA4LjAwLCA3MS4wMCAyMDAuMDAgQyA3MC4wMCAxOTIuMDAsIDY5LjgzIDE3OS44MywgNzIuMDAgMTcxLjAwIEMgNzQuMTcgMTYyLjE3LCA3NC41MCAxNjAuNjcsIDg0LjAwIDE0Ny4wMCBDIDkzLjUwIDEzMy4zMywgMTIwLjUwIDEwMS44MywgMTI5LjAwIDg5LjAwIEMgMTM3LjUwIDc2LjE3LCAxMzQuMDAgNzYuMDAsIDEzNS4wMCA3MC4wMCBDIDEzNi4wMCA2NC4wMCwgMTM2LjAwIDU4LjY3LCAxMzUuMDAgNTMuMDAgQyAxMzQuMDAgNDcuMzMsIDEzMy42NyA0My4wMCwgMTI5LjAwIDM2LjAwIEMgMTI0LjMzIDI5LjAwLCAxMTAuNjcgMTIuNjcsIDEwNy4wMCAxMS4wMCBaIiBmaWxsPSJ1cmwoI2ZsYW1lR29sZCkiLz4KICA8cGF0aCBkPSJNIDE2NS4wMCA3Mi4wMCBDIDE2Mi41MCA3Mi4zMywgMTU1LjgzIDgyLjUwLCAxNTMuMDAgOTAuMDAgQyAxNTAuMTcgOTcuNTAsIDE0OS42NyAxMTIuMTcsIDE0OC4wMCAxMTcuMDAgQyAxNDYuMzMgMTIxLjgzLCAxNDQuNjcgMTE5LjMzLCAxNDMuMDAgMTE5LjAwIEMgMTQxLjMzIDExOC42NywgMTM5LjgzIDExOC44MywgMTM4LjAwIDExNS4wMCBDIDEzNi4xNyAxMTEuMTcsIDEzNC41MCA5Ni4xNywgMTMyLjAwIDk2LjAwIEMgMTI5LjUwIDk1LjgzLCAxMjQuMDAgMTA3LjY3LCAxMjMuMDAgMTE0LjAwIEMgMTIyLjAwIDEyMC4zMywgMTIxLjY3IDEyNi42NywgMTI2LjAwIDEzNC4wMCBDIDEzMC4zMyAxNDEuMzMsIDE0My42NyAxNTAuMzMsIDE0OS4wMCAxNTguMDAgQyAxNTQuMzMgMTY1LjY3LCAxNTcuMTcgMTcxLjE3LCAxNTguMDAgMTgwLjAwIEMgMTU4LjgzIDE4OC44MywgMTU3LjAwIDIwMi4zMywgMTU0LjAwIDIxMS4wMCBDIDE1MS4wMCAyMTkuNjcsIDEzOS4wMCAyMzAuMDAsIDE0MC4wMCAyMzIuMDAgQyAxNDEuMDAgMjM0LjAwLCAxNTQuMDAgMjI3LjAwLCAxNjAuMDAgMjIzLjAwIEMgMTY2LjAwIDIxOS4wMCwgMTcxLjUwIDIxMy42NywgMTc2LjAwIDIwOC4wMCBDIDE4MC41MCAyMDIuMzMsIDE4NC4zMyAxOTUuMDAsIDE4Ny4wMCAxODkuMDAgQyAxODkuNjcgMTgzLjAwLCAxOTEuNTAgMTgxLjAwLCAxOTIuMDAgMTcyLjAwIEMgMTkyLjUwIDE2My4wMCwgMTk0LjAwIDE0OS4wMCwgMTkwLjAwIDEzNS4wMCBDIDE4Ni4wMCAxMjEuMDAsIDE3Mi4xNyA5OC41MCwgMTY4LjAwIDg4LjAwIEMgMTYzLjgzIDc3LjUwLCAxNjcuNTAgNzEuNjcsIDE2NS4wMCA3Mi4wMCBaIiBmaWxsPSJ1cmwoI2ZsYW1lR29sZCkiLz4KICA8cGF0aCBkPSJNIDExNS4wMCAxNTguMDAgQyAxMTAuMDAgMTU2LjY3LCAxMDQuODMgMTY1LjAwLCAxMDIuMDAgMTcwLjAwIEMgOTkuMTcgMTc1LjAwLCA5Ny44MyAxODMuNTAsIDk4LjAwIDE4OC4wMCBDIDk4LjE3IDE5Mi41MCwgOTkuMTcgMTk0LjE3LCAxMDMuMDAgMTk3LjAwIEMgMTA2LjgzIDE5OS44MywgMTE3LjgzIDIwMS4xNywgMTIxLjAwIDIwNS4wMCBDIDEyNC4xNyAyMDguODMsIDExOS44MyAyMTkuMzMsIDEyMi4wMCAyMjAuMDAgQyAxMjQuMTcgMjIwLjY3LCAxMzEuNTAgMjEzLjgzLCAxMzQuMDAgMjA5LjAwIEMgMTM2LjUwIDIwNC4xNywgMTM3LjMzIDE5Ni4xNywgMTM3LjAwIDE5MS4wMCBDIDEzNi42NyAxODUuODMsIDEzNS42NyAxODMuNTAsIDEzMi4wMCAxNzguMDAgQyAxMjguMzMgMTcyLjUwLCAxMjAuMDAgMTU5LjMzLCAxMTUuMDAgMTU4LjAwIFoiIGZpbGw9InVybCgjZmxhbWVHb2xkKSIvPgo8L3N2Zz4K'
 const brand =
-  '<strong><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMjAgMjQzIiB3aWR0aD0iMjIwIiBoZWlnaHQ9IjI0MyIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJGbGFtZSBsb2dvIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iZmxhbWVHb2xkIiB4MT0iNTgiIHkxPSIxMiIgeDI9IjE2NiIgeTI9IjIzMiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNFOEI4NjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIwLjQ4IiBzdG9wLWNvbG9yPSIjQzk5NTQzIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI0E2NkUyNyIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHBhdGggZD0iTSAxMDcuMDAgMTEuMDAgQyAxMDMuMzMgOS4zMywgMTA3LjY3IDIxLjUwLCAxMDcuMDAgMjYuMDAgQyAxMDYuMzMgMzAuNTAsIDEwNy4xNyAzMC42NywgMTAzLjAwIDM4LjAwIEMgOTguODMgNDUuMzMsIDg1LjMzIDYyLjUwLCA4Mi4wMCA3MC4wMCBDIDc4LjY3IDc3LjUwLCA4MS4xNyA3OC42NywgODMuMDAgODMuMDAgQyA4NC44MyA4Ny4zMywgOTIuMDAgOTIuMDAsIDkzLjAwIDk2LjAwIEMgOTQuMDAgMTAwLjAwLCA5MS4xNyAxMDMuMzMsIDg5LjAwIDEwNy4wMCBDIDg2LjgzIDExMC42NywgODIuNjcgMTE2LjUwLCA4MC4wMCAxMTguMDAgQyA3Ny4zMyAxMTkuNTAsIDc0LjY3IDEyMC41MCwgNzMuMDAgMTE2LjAwIEMgNzEuMzMgMTExLjUwLCA3Mi4wMCA5OC4wMCwgNzAuMDAgOTEuMDAgQyA2OC4wMCA4NC4wMCwgNjUuODMgNjguMTcsIDYxLjAwIDc0LjAwIEMgNTYuMTcgNzkuODMsIDQ1LjE3IDExMy4wMCwgNDEuMDAgMTI2LjAwIEMgMzYuODMgMTM5LjAwLCAzNi41MCAxNDMuNTAsIDM2LjAwIDE1Mi4wMCBDIDM1LjUwIDE2MC41MCwgMzYuMzMgMTY5LjMzLCAzOC4wMCAxNzcuMDAgQyAzOS42NyAxODQuNjcsIDQxLjMzIDE5MC42NywgNDYuMDAgMTk4LjAwIEMgNTAuNjcgMjA1LjMzLCA1OS4zMyAyMTUuMzMsIDY2LjAwIDIyMS4wMCBDIDcyLjY3IDIyNi42NywgODIuMzMgMjMwLjMzLCA4Ni4wMCAyMzIuMDAgQyA4OS42NyAyMzMuNjcsIDg5LjMzIDIzMy4xNywgODguMDAgMjMxLjAwIEMgODYuNjcgMjI4LjgzLCA4MC44MyAyMjQuMTcsIDc4LjAwIDIxOS4wMCBDIDc1LjE3IDIxMy44MywgNzIuMDAgMjA4LjAwLCA3MS4wMCAyMDAuMDAgQyA3MC4wMCAxOTIuMDAsIDY5LjgzIDE3OS44MywgNzIuMDAgMTcxLjAwIEMgNzQuMTcgMTYyLjE3LCA3NC41MCAxNjAuNjcsIDg0LjAwIDE0Ny4wMCBDIDkzLjUwIDEzMy4zMywgMTIwLjUwIDEwMS44MywgMTI5LjAwIDg5LjAwIEMgMTM3LjUwIDc2LjE3LCAxMzQuMDAgNzYuMDAsIDEzNS4wMCA3MC4wMCBDIDEzNi4wMCA2NC4wMCwgMTM2LjAwIDU4LjY3LCAxMzUuMDAgNTMuMDAgQyAxMzQuMDAgNDcuMzMsIDEzMy42NyA0My4wMCwgMTI5LjAwIDM2LjAwIEMgMTI0LjMzIDI5LjAwLCAxMTAuNjcgMTIuNjcsIDEwNy4wMCAxMS4wMCBaIiBmaWxsPSJ1cmwoI2ZsYW1lR29sZCkiLz4KICA8cGF0aCBkPSJNIDE2NS4wMCA3Mi4wMCBDIDE2Mi41MCA3Mi4zMywgMTU1LjgzIDgyLjUwLCAxNTMuMDAgOTAuMDAgQyAxNTAuMTcgOTcuNTAsIDE0OS42NyAxMTIuMTcsIDE0OC4wMCAxMTcuMDAgQyAxNDYuMzMgMTIxLjgzLCAxNDQuNjcgMTE5LjMzLCAxNDMuMDAgMTE5LjAwIEMgMTQxLjMzIDExOC42NywgMTM5LjgzIDExOC44MywgMTM4LjAwIDExNS4wMCBDIDEzNi4xNyAxMTEuMTcsIDEzNC41MCA5Ni4xNywgMTMyLjAwIDk2LjAwIEMgMTI5LjUwIDk1LjgzLCAxMjQuMDAgMTA3LjY3LCAxMjMuMDAgMTE0LjAwIEMgMTIyLjAwIDEyMC4zMywgMTIxLjY3IDEyNi42NywgMTI2LjAwIDEzNC4wMCBDIDEzMC4zMyAxNDEuMzMsIDE0My42NyAxNTAuMzMsIDE0OS4wMCAxNTguMDAgQyAxNTQuMzMgMTY1LjY3LCAxNTcuMTcgMTcxLjE3LCAxNTguMDAgMTgwLjAwIEMgMTU4LjgzIDE4OC44MywgMTU3LjAwIDIwMi4zMywgMTU0LjAwIDIxMS4wMCBDIDE1MS4wMCAyMTkuNjcsIDEzOS4wMCAyMzAuMDAsIDE0MC4wMCAyMzIuMDAgQyAxNDEuMDAgMjM0LjAwLCAxNTQuMDAgMjI3LjAwLCAxNjAuMDAgMjIzLjAwIEMgMTY2LjAwIDIxOS4wMCwgMTcxLjUwIDIxMy42NywgMTc2LjAwIDIwOC4wMCBDIDE4MC41MCAyMDIuMzMsIDE4NC4zMyAxOTUuMDAsIDE4Ny4wMCAxODkuMDAgQyAxODkuNjcgMTgzLjAwLCAxOTEuNTAgMTgxLjAwLCAxOTIuMDAgMTcyLjAwIEMgMTkyLjUwIDE2My4wMCwgMTk0LjAwIDE0OS4wMCwgMTkwLjAwIDEzNS4wMCBDIDE4Ni4wMCAxMjEuMDAsIDE3Mi4xNyA5OC41MCwgMTY4LjAwIDg4LjAwIEMgMTYzLjgzIDc3LjUwLCAxNjcuNTAgNzEuNjcsIDE2NS4wMCA3Mi4wMCBaIiBmaWxsPSJ1cmwoI2ZsYW1lR29sZCkiLz4KICA8cGF0aCBkPSJNIDExNS4wMCAxNTguMDAgQyAxMTAuMDAgMTU2LjY3LCAxMDQuODMgMTY1LjAwLCAxMDIuMDAgMTcwLjAwIEMgOTkuMTcgMTc1LjAwLCA5Ny44MyAxODMuNTAsIDk4LjAwIDE4OC4wMCBDIDk4LjE3IDE5Mi41MCwgOTkuMTcgMTk0LjE3LCAxMDMuMDAgMTk3LjAwIEMgMTA2LjgzIDE5OS44MywgMTE3LjgzIDIwMS4xNywgMTIxLjAwIDIwNS4wMCBDIDEyNC4xNyAyMDguODMsIDExOS44MyAyMTkuMzMsIDEyMi4wMCAyMjAuMDAgQyAxMjQuMTcgMjIwLjY3LCAxMzEuNTAgMjEzLjgzLCAxMzQuMDAgMjA5LjAwIEMgMTM2LjUwIDIwNC4xNywgMTM3LjMzIDE5Ni4xNywgMTM3LjAwIDE5MS4wMCBDIDEzNi42NyAxODUuODMsIDEzNS42NyAxODMuNTAsIDEzMi4wMCAxNzguMDAgQyAxMjguMzMgMTcyLjUwLCAxMjAuMDAgMTU5LjMzLCAxMTUuMDAgMTU4LjAwIFoiIGZpbGw9InVybCgjZmxhbWVHb2xkKSIvPgo8L3N2Zz4K">HearthShelf</strong>'
+  '<strong><img alt="" src="' +
+  flame +
+  '"><span class="wm" aria-label="HearthShelf"><span>Hearth</span><b>Shelf</b></span></strong>'
 
 function fireplace() {
   return (
@@ -2479,6 +2537,35 @@ function exportCard() {
         'Unable to prepare this image. Please try again.'
   })
 }
+async function wordmark(ctx, y, size) {
+  await Promise.all([
+    document.fonts.load('400 ' + size + 'px "HS Wordmark"'),
+    document.fonts.load('700 ' + size + 'px "HS Wordmark"'),
+  ]).catch(() => {})
+  const logo = new Image()
+  logo.src = flame
+  await logo.decode().catch(() => {})
+  const family = '"HS Wordmark", Georgia, serif',
+    lh = size * 1.25,
+    lw = (lh * 220) / 243,
+    gap = size * 0.32
+  ctx.save()
+  ctx.textAlign = 'left'
+  ctx.font = '400 ' + size + 'px ' + family
+  const a = ctx.measureText('Hearth').width
+  ctx.font = '700 ' + size + 'px ' + family
+  const b = ctx.measureText('Shelf').width
+  let x = 540 - (lw + gap + a + b) / 2
+  if (logo.complete && logo.naturalWidth) ctx.drawImage(logo, x, y - size * 0.98, lw, lh)
+  x += lw + gap
+  ctx.font = '400 ' + size + 'px ' + family
+  ctx.fillStyle = '#bd863f'
+  ctx.fillText('Hearth', x, y)
+  ctx.font = '700 ' + size + 'px ' + family
+  ctx.fillStyle = '#f0e6d6'
+  ctx.fillText('Shelf', x + a, y)
+  ctx.restore()
+}
 async function share() {
   let i = index,
     [tag, title, copy] = cards()[i],
@@ -2556,6 +2643,7 @@ async function share() {
       h = book.height * scale
     ctx.drawImage(book, 540 - w / 2, 833 - h / 2, w, h)
   }
+  await wordmark(ctx, 1293, 48)
   if (!i) {
     let choices = [
       ['Top author', r.author?.name],
@@ -2599,12 +2687,10 @@ async function share() {
         ctx.font = '48px Georgia,serif'
         ctx.fillText(value, x, 1141, 455)
       })
-      write('HearthShelf', 1297, 'bold 50px Georgia,serif', '#ffdb92')
     }
     form.onchange = compose
     compose()
   }
-  write('HearthShelf', 1297, 'bold 50px Georgia,serif', '#ffdb92')
   preview.replaceChildren(canvas)
   if (window.ReactNativeWebView) {
     footer.innerHTML = button('send', 'share', 'Share image', 'primary')

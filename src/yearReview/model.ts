@@ -80,14 +80,19 @@ export function buildYears(
       const summary = profile?.isMe
         ? profile.yearsInReview?.find((y) => y.year === year)
         : undefined
-      const pick = books.find((b) => ratings[b.id] === 5) ?? books[0]
+      const counts = [0, 0, 0, 0, 0]
+      for (const b of books) {
+        const r = Math.round(ratings[b.id] ?? 0)
+        if (r >= 1 && r <= 5) counts[r - 1]++
+      }
+      const rated = counts.reduce((sum, n) => sum + n, 0)
+      const rating = rated
+        ? { average: counts.reduce((sum, n, k) => sum + n * (k + 1), 0) / rated, counts, rated }
+        : null
+      const pick = rating ? undefined : books[0]
       const longest = timed.at(-1),
         shortest = timed[0]
-      const feature = pick && {
-        title: pick.title,
-        author: pick.author,
-        stars: ratings[pick.id] === 5,
-      }
+      const feature = pick && { title: pick.title, author: pick.author }
       const author = summary?.topAuthor ?? top(books.map((b) => b.author))
       const narrator = summary?.topNarrator ?? top(books.flatMap((b) => b.narrators))
       const covers: Record<number, string> = {}
@@ -119,6 +124,7 @@ export function buildYears(
             : [],
         narrator,
         feature,
+        rating,
         longest:
           longest?.title ||
           (summary?.longest?.durationSec === longest?.runtime ? summary?.longest?.title : '') ||
