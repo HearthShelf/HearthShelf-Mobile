@@ -894,6 +894,11 @@ fun isRecoverableSourceError(error: androidx.media3.common.PlaybackException): B
     else -> false
   }
 
+/** The phone lost its connection, or could not reach the server, mid-stream. */
+fun isNetworkDrop(error: androidx.media3.common.PlaybackException): Boolean =
+  error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+
 /** The innermost cause, as `ClassName: message`, cut to 200 characters. */
 fun rootCauseOf(error: Throwable): String {
   var cause: Throwable = error

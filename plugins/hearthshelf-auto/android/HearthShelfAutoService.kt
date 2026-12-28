@@ -776,11 +776,10 @@ class HearthShelfAutoService : MediaLibraryService() {
         // token, dead network, unplayable media) died silently, leaving the head
         // unit stuck with no signal anywhere. Report it so it is diagnosable.
         Log.e(TAG, "car playerError ${error.errorCodeName} item=$currentItemId", error)
-        try {
-          Sentry.captureException(error)
-        } catch (e: Throwable) {
-          // reporting must never break playback
-        }
+        // Driving through a dead spot is not a fault (HS-MOBILEAPP-53). A dropped
+        // connection is only reported once the retries below have run out.
+        val networkDrop = isNetworkDrop(error)
+        if (!networkDrop) reportPlayerError(error)
         // Reporting alone left the head unit silent and stuck: the error was
         // diagnosable afterwards but nothing tried to recover, and there is no
         // "tap play again" in a car worth asking a driver to do.
@@ -813,8 +812,13 @@ class HearthShelfAutoService : MediaLibraryService() {
           // server parts to fall back on). Reloading hits the same wall, so
           // stop and say why in the trail instead of retrying.
           trace("book too large to open: ${rootCauseOf(error)}")
-        } else if (isRecoverableSourceError(error) && noteStreamRetry()) {
-          HearthShelfAutoModule.emitCarNeedsBook()
+        } else if (isRecoverableSourceError(error)) {
+          if (noteStreamRetry()) {
+            if (networkDrop) trace("connection dropped (${rootCauseOf(error)}); reloading the book")
+            HearthShelfAutoModule.emitCarNeedsBook()
+          } else if (networkDrop) {
+            reportPlayerError(error)
+          }
         }
       }
     })
@@ -1189,6 +1193,14 @@ class HearthShelfAutoService : MediaLibraryService() {
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
     session
+
+  private fun reportPlayerError(error: androidx.media3.common.PlaybackException) {
+    try {
+      Sentry.captureException(error)
+    } catch (e: Throwable) {
+      // reporting must never break playback
+    }
+  }
 
   /** Logcat plus the JS trail (see HearthShelfAutoModule.emitCarTrace). */
   private fun trace(message: String) {
