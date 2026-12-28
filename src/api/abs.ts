@@ -571,6 +571,15 @@ export async function getSeriesWithBooks(
   }
 }
 
+/** The library a series belongs to, for links that only know the series id. */
+export async function getSeriesLibraryId(seriesId: string): Promise<string> {
+  const data = await absRequest<{ libraryId?: string }>(
+    `/api/series/${encodeURIComponent(seriesId)}`,
+  )
+  if (!data.libraryId) throw new Error('Series not found')
+  return data.libraryId
+}
+
 export async function getLibraryAuthors(libraryId: string): Promise<ABSLibraryAuthor[]> {
   const data = await absRequest<ABSAuthorsResponse>(`/api/libraries/${libraryId}/authors`)
   return data.authors ?? []

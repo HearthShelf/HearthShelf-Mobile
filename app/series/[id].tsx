@@ -29,7 +29,14 @@ import {
   qgSeriesTarget,
   type OwnedSeriesBook,
 } from '@hearthshelf/core'
-import { coverUrl, getSeriesWithBooks, itemAuthor, itemNarrator, itemTitle } from '@/api/abs'
+import {
+  coverUrl,
+  getSeriesLibraryId,
+  getSeriesWithBooks,
+  itemAuthor,
+  itemNarrator,
+  itemTitle,
+} from '@/api/abs'
 import { fetchAudibleSeries, peekAudibleSeries } from '@/api/absAudible'
 import { getRmabEnabled } from '@/api/absRmab'
 import { catalogSeriesById } from '@/player/offlineCatalog'
@@ -96,13 +103,20 @@ export default function SeriesDetailScreen() {
   useSheetBackHandler()
   const colors = useColors()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const { id, libraryId, from } = useLocalSearchParams<{
+  const {
+    id,
+    libraryId: routeLibraryId,
+    from,
+  } = useLocalSearchParams<{
     id: string
-    libraryId: string
+    libraryId?: string
     from?: string
   }>()
   const active = tabFromParam(from, 'library')
   const [series, setSeries] = useState<ABSSeries | null>(null)
+  // A series suggestion knows only the series, so its links carry no library;
+  // the loader looks it up, and the loaded books say which one it was.
+  const libraryId = routeLibraryId || series?.books?.[0]?.libraryId || ''
   const [error, setError] = useState<'offline' | 'unreachable' | null>(null)
   // True when the page was built from the downloaded books because the server
   // could not be reached; it reloads from the server once the connection is back.
@@ -146,7 +160,7 @@ export default function SeriesDetailScreen() {
   const goToTab = useGoToTab()
 
   useEffect(() => {
-    if (!id || !libraryId) return
+    if (!id) return
     let cancelled = false
     setError(null)
     void (async () => {
@@ -159,7 +173,9 @@ export default function SeriesDetailScreen() {
         // large library, with every tap starting another. That is what made
         // series open only after several taps, some never open at all, and the
         // whole app drag while the fetches piled up (HS-MOBILEAPP-10/11/13).
-        const found = await getSeriesWithBooks(libraryId, id)
+        const inLibrary = routeLibraryId || (await getSeriesLibraryId(id))
+        if (cancelled) return
+        const found = await getSeriesWithBooks(inLibrary, id)
         if (cancelled) return
         if (!found) throw new Error('Series not found')
         setSeries(found)
@@ -179,7 +195,7 @@ export default function SeriesDetailScreen() {
     return () => {
       cancelled = true
     }
-  }, [id, libraryId, reloadKey])
+  }, [id, routeLibraryId, reloadKey])
 
   // Resolve the series' full Audible roster and the request-backend status once
   // the series (and its owned books) are known. Best-effort: any failure leaves
