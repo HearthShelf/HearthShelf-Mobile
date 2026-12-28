@@ -11,30 +11,30 @@
  * way rather than throwing, so the Books view can always render one of those two
  * honest states.
  */
-import type { HSCompletion, HSCompletionsResponse } from '@hearthshelf/core'
+import {
+  completionsQuery,
+  finishFixBody,
+  type CompletionsQuery,
+  type FinishFixId,
+  type HSCompletion,
+  type HSCompletionsResponse,
+} from '@hearthshelf/core'
 import { getSession } from './session'
 import { fetchWithTimeout } from './fetchWithTimeout'
 
-export type { HSCompletion }
-
 const UNAVAILABLE: HSCompletionsResponse = { available: false, total: 0, rows: [] }
 
-export async function getCompletionsPage(offset = 0, limit = 25): Promise<HSCompletionsResponse> {
+export async function getCompletionsPage(query: CompletionsQuery): Promise<HSCompletionsResponse> {
   const s = getSession()
   if (!s) return UNAVAILABLE
   try {
-    const res = await fetchWithTimeout(
-      `${s.serverUrl}/hs/completions?limit=${limit}&offset=${offset}`,
-      {
-        headers: {
-          Authorization: `Bearer ${s.token}`,
-          Accept: 'application/json',
-        },
-      },
-    )
+    const res = await fetchWithTimeout(`${s.serverUrl}/hs/completions${completionsQuery(query)}`, {
+      headers: { Authorization: `Bearer ${s.token}`, Accept: 'application/json' },
+    })
     if (!res.ok) return UNAVAILABLE
     const data = (await res.json()) as Partial<HSCompletionsResponse>
     return {
+      ...data,
       available: data.available === true,
       total: Number(data.total) || 0,
       rows: Array.isArray(data.rows) ? data.rows : [],
@@ -46,19 +46,25 @@ export async function getCompletionsPage(offset = 0, limit = 25): Promise<HSComp
   }
 }
 
-/**
- * Correct a book's completion count.
- *
- * `completions` is not re-derivable once the nightly job has counted it, so an
- * accidental re-finish - open a finished book, progress resets to 1%, mark it
- * finished again - permanently inflates a yearly stat. This is the only way to
- * put it back (HS-MOBILEAPP-35).
- *
- * Passing 0 removes the entry entirely ("I never finished this"). Returns false
- * on any failure rather than throwing: the caller is a list row, and a failed
- * correction should show a toast, not tear down the screen.
- */
-export async function adjustCompletion(mediaItemId: string, completions: number): Promise<boolean> {
+/** Finishes left out of the numbers, for totals worked out on the phone (the
+ *  share card, Year in Review). Empty when the server cannot say. */
+export async function getUncounted(): Promise<HSCompletion[]> {
+  try {
+    const res = await getCompletionsPage({ view: 'uncounted', limit: 100 })
+    return res.counts ? res.rows : []
+  } catch {
+    return []
+  }
+}
+
+/** Correct one finished book. Returns false on any failure rather than
+ *  throwing: the caller is a list row, and a failed correction should show a
+ *  toast, not tear down the screen. */
+export async function fixCompletion(
+  row: HSCompletion,
+  fix: FinishFixId,
+  finishedAt?: number,
+): Promise<boolean> {
   const s = getSession()
   if (!s) return false
   try {
@@ -69,7 +75,7 @@ export async function adjustCompletion(mediaItemId: string, completions: number)
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ mediaItemId, completions }),
+      body: JSON.stringify(finishFixBody(row, fix, finishedAt)),
     })
     return res.ok
   } catch {

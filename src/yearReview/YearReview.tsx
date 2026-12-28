@@ -27,6 +27,8 @@ import { getRatings } from '@/api/ratings'
 import { getProfile } from '@/api/social'
 import { FiresideBanner } from './FiresideBanner'
 import { decemberKey } from './december'
+import { withoutUncounted } from '@hearthshelf/core'
+import { getUncounted } from '@/api/completions'
 import { buildYears, type ReviewYear } from './model'
 import { reviewDocument } from './document'
 
@@ -80,11 +82,12 @@ function markOpened(user: string | undefined, year: number) {
 
 async function load(home: boolean) {
   const asset = Asset.fromModule(background)
-  const [me, stats, history, ratings] = await Promise.all([
+  const [me, stats, history, ratings, uncounted] = await Promise.all([
     getMe(),
     getYearListening(),
     getStatsHistory('all'),
     getRatings().catch(() => ({})),
+    getUncounted(),
     asset.downloadAsync(),
   ])
   const profile = await getProfile(me.id)
@@ -94,7 +97,7 @@ async function load(home: boolean) {
   }
   const years = buildYears(
     { ...stats, days },
-    me.mediaProgress,
+    withoutUncounted(me.mediaProgress, uncounted),
     ratings,
     profile.status === 'ok' ? profile.profile : undefined,
   )

@@ -4,7 +4,8 @@
  * Two questions that need different answers, so two segments:
  *   Sessions - the listening log, grouped by day. Also the only place to fix a
  *              session that banked six hours you slept through.
- *   Books    - the completion log, grouped by month, with a re-read count.
+ *   Books    - every finished book, sortable, with a re-read count and a way to
+ *              fix entries that are wrong. Stats links straight here.
  *
  * Both page through the shared usePagedList hook, which owns the awkward parts
  * (offset anchoring, overlap de-duping, re-entrant onEndReached). The loading /
@@ -19,26 +20,35 @@
  * loaded rows is labelled as covering what has loaded so far, because a tile
  * reading "38h" that grows as you scroll is a lie.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  ScrollView,
   SectionList,
   StyleSheet,
   View,
   type AlertButton,
 } from 'react-native'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import type { BottomSheetModal } from '@gorhom/bottom-sheet'
 import {
   classifyDevice,
   coverHue,
   coverInitial,
+  defaultFinishedDir,
+  FINISHED_SORTS,
+  finishFixes,
   fmtMonthLabel,
   fmtSessDate,
   formatTimestamp,
   groupByDay,
+  type CompletionsQuery,
+  type FinishFix,
   type HSCompletion,
+  type HSCompletionSort,
+  type HSCompletionsResponse,
+  type HSCompletionView,
 } from '@hearthshelf/core'
 import {
   ABSRequestError,
@@ -49,11 +59,23 @@ import {
   updateListeningSession,
   type SessionRow,
 } from '@/api/abs'
-import { getCompletionsPage, adjustCompletion } from '@/api/completions'
-import { AppText, Cover, Screen, Touchable } from '@/ui/primitives'
+import { fixCompletion, getCompletionsPage } from '@/api/completions'
+import { refreshProgress } from '@/store/progress'
+import {
+  AppText,
+  Chip,
+  Cover,
+  IconButton,
+  Screen,
+  Sheet,
+  Touchable,
+  type SheetRef,
+} from '@/ui/primitives'
+import { ActionRow } from '@/ui/ActionRow'
+import { finishDatePrompt } from '@/ui/FinishDatePrompt'
 import { DeviceKindIcon } from '@/ui/DeviceKindIcon'
 import { EmptyState, ErrorState, SkeletonRow } from '@/ui/states'
-import { Icon } from '@/ui/icons'
+import { Icon, icons } from '@/ui/icons'
 import { SessionDurationSheet } from '@/ui/SessionDurationSheet'
 import { usePagedList } from '@/ui/usePagedList'
 import { AppTabBar, useGoToTab, useNavActiveName } from '@/ui/AppTabBar'
@@ -62,7 +84,7 @@ import { useContentInset } from '@/ui/useContentInset'
 import { radius, spacing, type Palette } from '@/ui/theme'
 import { useColors } from '@/ui/ThemeProvider'
 import { haptics } from '@/ui/haptics'
-import { Toast, useToast } from '@/ui/Toast'
+import { showToast, Toast, useToast } from '@/ui/Toast'
 import { breadcrumb } from '@/lib/crashLog'
 import { isOfflineMode } from '@/player/syncState'
 import { useIsOffline } from '@/api/useIsOffline'
@@ -73,7 +95,9 @@ const PAGE_SIZE = 25
 type Segment = 'sessions' | 'books'
 
 export default function HistoryScreen() {
-  const [segment, setSegment] = useState<Segment>('sessions')
+  // Stats opens this on one year of finished books: /history?segment=books&year=2026
+  const params = useLocalSearchParams<{ segment?: string; year?: string }>()
+  const [segment, setSegment] = useState<Segment>(params.segment === 'books' ? 'books' : 'sessions')
   const goToTab = useGoToTab()
   // Lights up its own bar icon when pinned there, otherwise More.
   const active = useNavActiveName('history')
@@ -84,7 +108,11 @@ export default function HistoryScreen() {
   return (
     <Screen tabBar={<AppTabBar activeName={active} onPressTab={goToTab} />}>
       <Header segment={segment} onSegment={setSegment} />
-      {segment === 'sessions' ? <SessionsView /> : <BooksView />}
+      {segment === 'sessions' ? (
+        <SessionsView />
+      ) : (
+        <BooksView initialYear={Number(params.year) || null} />
+      )}
     </Screen>
   )
 }
@@ -447,95 +475,217 @@ function SessionRowView({
 
 // ---- Books ------------------------------------------------------------------
 
-function BooksView() {
+/**
+ * Every book you have finished: the list behind the finished numbers on Stats,
+ * with the tools to correct it. The choices for a book (finishFixes) are shared
+ * with the web apps.
+ */
+function BooksView({ initialYear }: { initialYear: number | null }) {
+  const colors = useColors()
+  const s = makeStyles(colors)
+  const [view, setView] = useState<HSCompletionView>('counted')
+  const [year, setYear] = useState(initialYear)
+  const [sort, setSort] = useState<HSCompletionSort>('finished')
+  const [dir, setDir] = useState(defaultFinishedDir('finished'))
+  // Counts and years come with each page. Absent on a server from before the
+  // list could be sorted and corrected, which hides all of these controls.
+  const [meta, setMeta] = useState<Pick<HSCompletionsResponse, 'counts' | 'years'>>({})
+  // Bumped after a correction. Remounting the list is what reloads it, since a
+  // change of view or sort has to drop any page still on its way anyway.
+  const [version, setVersion] = useState(0)
+
+  const { counts, years = [] } = meta
+  const query = useMemo(
+    () => ({ view, sort, dir, year: view === 'counted' ? year : null }),
+    [view, sort, dir, year],
+  )
+  const views = (
+    [
+      ['counted', 'Finished', counts?.counted ?? 0],
+      ['duplicates', 'Counted twice?', counts?.duplicates ?? 0],
+      ['uncounted', 'Not counted', counts?.uncounted ?? 0],
+    ] as const
+  ).filter(([id, , n]) => id === 'counted' || n > 0)
+
+  const onMeta = useCallback((res: HSCompletionsResponse) => {
+    setMeta({ counts: res.counts, years: res.years })
+    // Fixing the last one empties that view; go back to the whole list.
+    if (res.counts) setView((v) => (v !== 'counted' && res.total === 0 ? 'counted' : v))
+  }, [])
+
+  const chooseSort = (id: HSCompletionSort) => {
+    haptics.select()
+    if (id === sort) {
+      setDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+      return
+    }
+    setSort(id)
+    setDir(defaultFinishedDir(id))
+  }
+
+  return (
+    <View style={s.fill}>
+      {counts ? (
+        <View style={s.controls}>
+          {views.length > 1 ? (
+            <ChipRow>
+              {views.map(([id, label, n]) => (
+                <Chip
+                  key={id}
+                  label={`${label} ${n}`}
+                  active={view === id}
+                  onPress={() => setView(id)}
+                />
+              ))}
+            </ChipRow>
+          ) : null}
+          {view === 'counted' && (years.length > 1 || year) ? (
+            <ChipRow>
+              <Chip label="All years" active={!year} onPress={() => setYear(null)} />
+              {years.map((y) => (
+                <Chip
+                  key={y.year}
+                  label={`${y.year} · ${y.count}`}
+                  active={year === y.year}
+                  onPress={() => setYear(y.year)}
+                />
+              ))}
+            </ChipRow>
+          ) : null}
+          {view !== 'duplicates' ? (
+            <ChipRow>
+              {FINISHED_SORTS.map((o) => (
+                <Chip
+                  key={o.id}
+                  label={sort === o.id ? `${o.label} ${dir === 'asc' ? '↑' : '↓'}` : o.label}
+                  active={sort === o.id}
+                  onPress={() => chooseSort(o.id)}
+                />
+              ))}
+            </ChipRow>
+          ) : null}
+          {view !== 'counted' ? (
+            <AppText variant="caption" color={colors.textMuted} style={s.note}>
+              {view === 'duplicates'
+                ? "These look like the same book counted more than once. If one is a copy, tap ••• and choose Don't count this copy. It stays finished, so it won't come up as your next book."
+                : 'These are left out of your numbers: books you chose not to count, and finished books that lost their mark because they were opened again.'}
+            </AppText>
+          ) : null}
+        </View>
+      ) : null}
+      <BooksList
+        key={`${JSON.stringify(query)}:${version}`}
+        query={query}
+        onMeta={onMeta}
+        onFixed={() => setVersion((v) => v + 1)}
+      />
+    </View>
+  )
+}
+
+function ChipRow({ children }: { children: ReactNode }) {
+  const s = makeStyles(useColors())
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+      {children}
+    </ScrollView>
+  )
+}
+
+const FIX_ICON: Record<FinishFix['id'], (typeof icons)[keyof typeof icons]> = {
+  setDate: icons.calendar,
+  fewer: icons.replay,
+  uncount: icons.notInterested,
+  count: icons.checkCircle,
+  refinish: icons.checkCircle,
+  unfinish: icons.close,
+}
+
+function BooksList({
+  query,
+  onMeta,
+  onFixed,
+}: {
+  query: CompletionsQuery
+  onMeta: (res: HSCompletionsResponse) => void
+  onFixed: () => void
+}) {
   const router = useRouter()
   const colors = useColors()
   const s = makeStyles(colors)
   const inset = useContentInset()
+  const [fixing, setFixing] = useState<HSCompletion | null>(null)
+  const [fixable, setFixable] = useState(false)
+  const fixSheet = useRef<SheetRef>(null)
 
-  const list = usePagedList<HSCompletion>(getCompletionsPage, {
-    pageSize: PAGE_SIZE,
-    keyOf: (r) => r.libraryItemId,
-    errorMessage: 'Could not load your finished books.',
-  })
+  const list = usePagedList<HSCompletion>(
+    async (offset, limit) => {
+      const res = await getCompletionsPage({ ...query, offset, limit })
+      setFixable(!!res.counts)
+      onMeta(res)
+      return res
+    },
+    {
+      pageSize: PAGE_SIZE,
+      keyOf: (r) => r.mediaItemId,
+      errorMessage: 'Could not load your finished books.',
+    },
+  )
   const offline = useOfflineReload(list.reload)
 
-  // Books with no parseable finish date cannot be placed on a month, so they
-  // group under one honest heading rather than being silently dropped or
-  // bucketed into the current month.
+  // Months only make sense while the list is in date order. Books with no
+  // parseable finish date cannot be placed on one, so they group under one
+  // honest heading rather than being dropped or put in the current month.
+  const byMonth = query.sort === 'finished' && query.view !== 'duplicates'
   const sections = useMemo(
     () =>
-      groupByDay(
-        list.rows,
-        (r) => r.lastFinishedAt ?? 0,
-        (ms) => (ms > 0 ? fmtMonthLabel(ms) : 'Date unknown'),
-      ),
-    [list.rows],
+      byMonth
+        ? groupByDay(
+            list.rows,
+            (r) => r.lastFinishedAt ?? 0,
+            (ms) => (ms > 0 ? fmtMonthLabel(ms) : 'Date unknown'),
+          )
+        : [{ title: '', data: list.rows }],
+    [byMonth, list.rows],
   )
 
-  const rereads = useMemo(() => list.rows.filter((r) => r.completions > 1).length, [list.rows])
-  const { message: toastMsg, show: showToast } = useToast()
+  const apply = async (row: HSCompletion, fix: FinishFix, finishedAt?: number) => {
+    if (!(await fixCompletion(row, fix.id, finishedAt))) {
+      showToast("That didn't save. Try again.")
+      return
+    }
+    showToast(fix.done)
+    // The finished mark lives in the shared progress store too.
+    void refreshProgress().catch(() => {})
+    onFixed()
+  }
 
-  /**
-   * Correct a completion count.
-   *
-   * This is the only way to undo an accidental re-finish: opening a finished
-   * book resets progress, re-marking it finished moves finishedAt forward, and
-   * the nightly job reads that as a genuine re-read. The count is not
-   * re-derivable afterwards, so without this the yearly stat stays wrong forever
-   * (HS-MOBILEAPP-35).
-   */
-  const applyAdjust = async (row: HSCompletion, next: number) => {
+  const choose = async (row: HSCompletion, fix: FinishFix) => {
+    fixSheet.current?.dismiss()
     if (isOfflineMode()) {
       showToast("You're offline - change this when you're back online")
       return
     }
-    const ok = await adjustCompletion(row.mediaItemId, next)
-    if (!ok) {
-      showToast('Could not update that. Try again.')
+    if (fix.id === 'setDate') {
+      const choice = await finishDatePrompt()
+      if (choice) void apply(row, fix, choice.finishedAt ?? Date.now())
       return
     }
-    showToast(next === 0 ? 'Removed from your finished books.' : `Now counted as ${next}x.`)
-    // Reload rather than patching in place: the row may have been deleted, and
-    // the header tiles count off the same list.
-    list.reload()
+    if (!fix.confirm) {
+      void apply(row, fix)
+      return
+    }
+    Alert.alert(fix.label, fix.confirm, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Take it off', style: 'destructive', onPress: () => void apply(row, fix) },
+    ])
   }
 
-  const openCompletionActions = (row: HSCompletion) => {
+  const openFixes = (row: HSCompletion) => {
+    if (!fixable) return
     haptics.select()
-    const actions: AlertButton[] = []
-    // Only offer a decrement when there is something to take back.
-    if (row.completions > 1) {
-      actions.push({
-        text: `Count as ${row.completions - 1}x instead`,
-        onPress: () => void applyAdjust(row, row.completions - 1),
-      })
-    }
-    actions.push({
-      text: 'I never finished this',
-      style: 'destructive',
-      onPress: () =>
-        Alert.alert(
-          'Remove from finished books?',
-          `"${row.title}" will stop counting toward your totals. If the book is still marked finished on your server it may come back on the next nightly refresh.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Remove',
-              style: 'destructive',
-              onPress: () => void applyAdjust(row, 0),
-            },
-          ],
-        ),
-    })
-    actions.push({ text: 'Cancel', style: 'cancel' })
-    Alert.alert(
-      row.title,
-      row.completions > 1
-        ? `Counted as finished ${row.completions} times.`
-        : 'Counted as finished once.',
-      actions,
-    )
+    setFixing(row)
+    fixSheet.current?.present()
   }
 
   if (offline.showOffline(list.rows.length, list.firstLoad)) return offline.view
@@ -559,111 +709,137 @@ function BooksView() {
     return (
       <EmptyState
         icon="menu-book"
-        title="Nothing finished yet"
-        body="Books you finish will be listed here, newest first."
+        title={query.year ? `Nothing finished in ${query.year}` : 'Nothing finished yet'}
+        body="Books you finish will be listed here."
       />
     )
 
   return (
-    <SectionList
-      sections={sections}
-      keyExtractor={(r) => r.libraryItemId}
-      contentContainerStyle={[s.body, { paddingBottom: inset + spacing.xl }]}
-      stickySectionHeadersEnabled={false}
-      onEndReached={list.onEndReached}
-      onEndReachedThreshold={0.4}
-      ListHeaderComponent={
-        <View style={s.tiles}>
-          <Tile value={String(list.total)} label="Finished" />
-          <Tile value={String(rereads)} label="Re-read so far" />
-          <Tile value={String(list.rows.length)} label="Shown" />
-        </View>
-      }
-      renderSectionHeader={({ section }) => <DayHeader title={section.title} />}
-      renderItem={({ item }) => (
-        <BookRowView
-          row={item}
-          onOpen={() => router.push(`/item/${item.libraryItemId}`)}
-          onManage={() => openCompletionActions(item)}
-        />
-      )}
-      ListFooterComponent={
-        <>
+    <>
+      <SectionList
+        sections={sections}
+        keyExtractor={(r) => r.mediaItemId}
+        contentContainerStyle={[s.body, { paddingBottom: inset + spacing.xl }]}
+        stickySectionHeadersEnabled={false}
+        onEndReached={list.onEndReached}
+        onEndReachedThreshold={0.4}
+        renderSectionHeader={({ section }) =>
+          section.title ? <DayHeader title={section.title} /> : null
+        }
+        renderItem={({ item }) => (
+          <BookRowView
+            row={item}
+            // Under a month heading the day is enough; elsewhere say the year.
+            showYear={!byMonth}
+            onOpen={
+              item.libraryItemId ? () => router.push(`/item/${item.libraryItemId}`) : undefined
+            }
+            onFix={fixable ? () => openFixes(item) : undefined}
+          />
+        )}
+        ListFooterComponent={
           <ListFooter
             list={list}
             endLabel={`That's all ${list.total} ${list.total === 1 ? 'book' : 'books'}.`}
           />
-          {/* Confirms a correction landed. Inside the footer so it rides the
-              list rather than needing a wrapper that would change the layout. */}
-          <Toast message={toastMsg} />
-        </>
-      }
-    />
+        }
+      />
+      <Sheet ref={fixSheet} kicker="Fix this entry" title={fixing?.title}>
+        <View style={s.fixes}>
+          {fixing
+            ? finishFixes(fixing).map((fix) => (
+                <ActionRow
+                  key={fix.id}
+                  icon={FIX_ICON[fix.id]}
+                  label={fix.label}
+                  destructive={!!fix.confirm}
+                  onPress={() => void choose(fixing, fix)}
+                />
+              ))
+            : null}
+        </View>
+      </Sheet>
+    </>
   )
 }
 
 function BookRowView({
   row,
+  showYear,
   onOpen,
-  onManage,
+  onFix,
 }: {
   row: HSCompletion
-  onOpen: () => void
-  onManage: () => void
+  showYear: boolean
+  onOpen?: () => void
+  onFix?: () => void
 }) {
   const colors = useColors()
   const s = makeStyles(colors)
   const finished =
-    row.lastFinishedAt != null && row.lastFinishedAt > 0
-      ? new Date(row.lastFinishedAt).toLocaleDateString([], {
-          month: 'short',
-          day: 'numeric',
-        })
-      : 'Date unknown'
+    row.stillFinished === false
+      ? 'Not marked finished'
+      : row.lastFinishedAt != null && row.lastFinishedAt > 0
+        ? new Date(row.lastFinishedAt).toLocaleDateString([], {
+            month: 'short',
+            day: 'numeric',
+            ...(showYear ? { year: 'numeric' } : {}),
+          })
+        : 'Date unknown'
 
   return (
-    <Touchable
-      onPress={onOpen}
-      onLongPress={onManage}
-      style={s.row}
-      accessibilityRole="button"
-      accessibilityHint="Long press to correct how many times this counts"
-      accessibilityLabel={`${row.title}, finished ${finished}${
-        row.completions > 1 ? `, read ${row.completions} times` : ''
-      }`}
-    >
-      <Cover
-        uri={coverUrl(row.libraryItemId)}
-        width={44}
-        aspectRatio={1}
-        fallback={{
-          hue: coverHue(row.libraryItemId),
-          initial: coverInitial(row.title),
-          title: row.title,
-        }}
-      />
-      <View style={s.rowMeta}>
-        <AppText variant="label" numberOfLines={1}>
-          {row.title}
-        </AppText>
-        <AppText variant="caption" color={colors.textMuted} numberOfLines={1}>
-          {row.author}
-        </AppText>
-      </View>
-      <View style={s.rowRight}>
-        {row.completions > 1 ? (
-          <View style={s.rereadPill}>
-            <Icon name="replay" size={12} color={colors.accent} />
-            <AppText variant="caption" color={colors.accent}>
-              {`${row.completions}x`}
-            </AppText>
-          </View>
-        ) : null}
-        <AppText variant="caption" color={colors.textFaint}>
-          {finished}
-        </AppText>
-      </View>
-    </Touchable>
+    <View style={s.row}>
+      <Touchable
+        onPress={onOpen}
+        onLongPress={onFix}
+        style={s.rowMain}
+        accessibilityRole="button"
+        accessibilityLabel={`${row.title}, finished ${finished}${
+          row.completions > 1 ? `, read ${row.completions} times` : ''
+        }`}
+      >
+        <Cover
+          uri={row.libraryItemId ? coverUrl(row.libraryItemId) : undefined}
+          width={44}
+          aspectRatio={1}
+          fallback={{
+            hue: coverHue(row.libraryItemId || row.title),
+            initial: coverInitial(row.title),
+            title: row.title,
+          }}
+        />
+        <View style={s.rowMeta}>
+          <AppText variant="label" numberOfLines={1}>
+            {row.title}
+          </AppText>
+          <AppText variant="caption" color={colors.textMuted} numberOfLines={1}>
+            {row.author}
+          </AppText>
+        </View>
+        <View style={s.rowRight}>
+          {row.completions > 1 ? (
+            <View style={s.rereadPill}>
+              <Icon name="replay" size={12} color={colors.accent} />
+              <AppText variant="caption" color={colors.accent}>
+                {`${row.completions}x`}
+              </AppText>
+            </View>
+          ) : null}
+          <AppText variant="caption" color={colors.textFaint}>
+            {finished}
+          </AppText>
+        </View>
+      </Touchable>
+      {onFix ? (
+        <IconButton
+          name={icons.more}
+          size={20}
+          color={colors.textMuted}
+          onPress={onFix}
+          accessibilityLabel={`Fix ${row.title}`}
+        />
+      ) : null}
+    </View>
   )
 }
 
@@ -783,6 +959,12 @@ function makeStyles(c: Palette) {
       gap: spacing.md,
       paddingVertical: spacing.sm,
     },
+    fill: { flex: 1 },
+    controls: { gap: spacing.sm, paddingVertical: spacing.sm },
+    chipRow: { gap: spacing.sm, paddingHorizontal: spacing.lg },
+    note: { paddingHorizontal: spacing.lg },
+    fixes: { paddingBottom: spacing.lg },
+    rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     rowMeta: { flex: 1, gap: 1 },
     rowRight: { alignItems: 'flex-end', gap: 2 },
     deviceRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },

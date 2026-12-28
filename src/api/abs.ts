@@ -51,7 +51,8 @@ import {
   hideDuplicateItems,
   type ProgressCarryPatch,
 } from '@hearthshelf/core'
-import { finishedFromProgress, type RecapFinishedBook } from '@hearthshelf/core'
+import { finishedFromProgress, withoutUncounted, type RecapFinishedBook } from '@hearthshelf/core'
+import { getUncounted } from './completions'
 import { duplicateIndexFor, learnFromWholeLibrary } from './duplicateIndex'
 import { setMeId, setMeType } from './me'
 import { fetchWithTimeout } from './fetchWithTimeout'
@@ -1460,11 +1461,15 @@ export async function getRecapInputs(): Promise<{
   days: Record<string, number>
   finished: RecapFinishedBook[]
 }> {
-  const [stats, me] = await Promise.all([
+  const [stats, me, uncounted] = await Promise.all([
     absRequest<{ days?: Record<string, number> }>('/api/me/listening-stats'),
     absRequest<{ mediaProgress?: Parameters<typeof finishedFromProgress>[0] }>('/api/me'),
+    getUncounted(),
   ])
-  return { days: stats?.days ?? {}, finished: finishedFromProgress(me?.mediaProgress) }
+  return {
+    days: stats?.days ?? {},
+    finished: finishedFromProgress(withoutUncounted(me?.mediaProgress, uncounted)),
+  }
 }
 
 export function getYearListening() {

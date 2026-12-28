@@ -14,7 +14,15 @@ import { YearReview } from '@/yearReview/YearReview'
  * only when its data exists, so a slim server or a fresh user sees fewer
  * sections rather than a wall of zeros or empty frames.
  */
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   Pressable,
   RefreshControl,
@@ -24,6 +32,8 @@ import {
   View,
   useWindowDimensions,
   type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native'
 import Animated, { FadeIn } from 'react-native-reanimated'
 import Svg, { Circle } from 'react-native-svg'
@@ -146,6 +156,7 @@ interface StatsVM {
   mostListened: HSListeningStats['mostListened']
   bookCount: number
   dayStreak: number
+  booksFinished: number | null
   booksThisYear: number | null
   sessionCount: number | null
   highlights: HSStatsHighlights | null
@@ -163,6 +174,7 @@ function vmFromHs(s: HSListeningStats): StatsVM {
     mostListened: s.mostListened,
     bookCount: s.mostListened.length,
     dayStreak: s.dayStreak,
+    booksFinished: s.booksFinished,
     booksThisYear: s.booksThisYear,
     sessionCount: s.sessionCount,
     highlights: s.highlights ?? null,
@@ -693,15 +705,39 @@ function HeroTotal({ stats, styles, colors }: { stats: StatsVM; styles: Styles; 
 
 // --- 2. Stat tiles ---------------------------------------------------------
 
+/** Opens the finished-books list, on one year when given. */
+function finishedBooksPath(year?: number) {
+  return `/history?segment=books${year ? `&year=${year}` : ''}` as const
+}
+
 function StatTiles({ stats, styles, colors }: { stats: StatsVM; styles: Styles; colors: Palette }) {
+  const router = useRouter()
   const todayMin = Math.round(stats.todaySec / 60)
   const avgDaySec = avgPerActiveDay(stats.totalTimeSec, stats.activeDays)
   const avgSessSec = stats.sessionCount ? avgSession(stats.totalTimeSec, stats.sessionCount) : 0
 
-  const tiles: { icon: keyof typeof icons; value: string; label: string; accent?: boolean }[] = []
+  const tiles: {
+    icon: keyof typeof icons
+    value: string
+    label: string
+    accent?: boolean
+    onPress?: () => void
+  }[] = []
   tiles.push({ icon: 'book', value: String(stats.bookCount), label: 'Books listened' })
+  if (stats.booksFinished != null)
+    tiles.push({
+      icon: 'checkCircle',
+      value: String(stats.booksFinished),
+      label: 'Books finished',
+      onPress: () => router.push(finishedBooksPath()),
+    })
   if (stats.booksThisYear != null)
-    tiles.push({ icon: 'calendar', value: String(stats.booksThisYear), label: 'Books this year' })
+    tiles.push({
+      icon: 'calendar',
+      value: String(stats.booksThisYear),
+      label: 'Finished this year',
+      onPress: () => router.push(finishedBooksPath(new Date().getFullYear())),
+    })
   tiles.push({ icon: 'today', value: String(stats.activeDays), label: 'Active days' })
   if (stats.dayStreak > 0)
     tiles.push({ icon: 'flame', value: String(stats.dayStreak), label: 'Day streak', accent: true })
@@ -724,9 +760,11 @@ function StatTiles({ stats, styles, colors }: { stats: StatsVM; styles: Styles; 
       {tiles.map((t, i) => {
         const orphan = i === orphanIndex
         return (
-          <View
+          <Tile
             key={`${t.label}-${i}`}
             style={[styles.card, orphan ? styles.tileWide : styles.tile]}
+            label={`${t.label}: ${t.value}`}
+            onPress={t.onPress}
           >
             <View style={[styles.tileIcon, t.accent && styles.tileIconAccent]}>
               <Icon name={icons[t.icon]} size={18} color={t.accent ? colors.accent : colors.text} />
@@ -741,15 +779,40 @@ function StatTiles({ stats, styles, colors }: { stats: StatsVM; styles: Styles; 
             ) : (
               <>
                 <AppText style={styles.tileNum}>{t.value}</AppText>
-                <AppText variant="caption" color={colors.textMuted}>
-                  {t.label}
+                <AppText variant="caption" color={t.onPress ? colors.accent : colors.textMuted}>
+                  {t.onPress ? `${t.label} ›` : t.label}
                 </AppText>
               </>
             )}
-          </View>
+          </Tile>
         )
       })}
     </View>
+  )
+}
+
+function Tile({
+  style,
+  label,
+  onPress,
+  children,
+}: {
+  style: StyleProp<ViewStyle>
+  label: string
+  onPress?: () => void
+  children: ReactNode
+}) {
+  if (!onPress) return <View style={style}>{children}</View>
+  return (
+    <Touchable
+      style={style}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint="Shows the list of books"
+    >
+      {children}
+    </Touchable>
   )
 }
 
