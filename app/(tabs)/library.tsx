@@ -54,6 +54,7 @@ import {
   letterOf,
   coverHue,
   applyLibraryFilters,
+  ebookFormatOf,
   filterChipLabel,
   FILTER_GROUPS,
 } from '@hearthshelf/core'
@@ -637,7 +638,7 @@ const DESC_BY_DEFAULT = new Set<LibrarySort>(['Date Added', 'Duration', 'Progres
 // Curated filter groups surfaced on the phone (the core model also has decade /
 // language / tags / explicit - left out here to keep the tray tidy; re-adding is
 // a one-line change to this list).
-const CURATED_FILTER_GROUPS = ['progress', 'genres', 'authors', 'series']
+const CURATED_FILTER_GROUPS = ['progress', 'ebook', 'genres', 'authors', 'series']
 
 const lastName = (n: string) => n.trim().split(/\s+/).pop() ?? n
 
@@ -757,7 +758,13 @@ function BooksView({
   // A LIST of active filters, ANDed. One at a time was not enough on a large
   // catalog: a genre alone can still leave hundreds of books, and picking a
   // second filter silently replaced the first.
-  const [filters, setFilters] = useState<string[]>([])
+  const [savedFilters, setFilters] = useState<string[]>([])
+  // The downloaded-books list does not know which books have an ebook, so that
+  // filter would empty it. Set it aside until the full library is back.
+  const filters = useMemo(
+    () => (fromCatalog ? savedFilters.filter((f) => !f.startsWith('ebook|')) : savedFilters),
+    [fromCatalog, savedFilters],
+  )
   const [sort, setSort] = useState<LibrarySort>('Title')
   const [desc, setDesc] = useState(false)
   const [display, setDisplay] = useState<DisplayMode>('grid')
@@ -830,9 +837,9 @@ function BooksView({
   // Persist browse prefs whenever they change (after the restore has landed).
   useEffect(() => {
     if (!prefsReady) return
-    const prefs: ViewPrefs = { sort, desc, display, size, filters }
+    const prefs: ViewPrefs = { sort, desc, display, size, filters: savedFilters }
     void AsyncStorage.setItem(VIEW_PREFS_KEY, JSON.stringify(prefs))
-  }, [prefsReady, sort, desc, display, size, filters])
+  }, [prefsReady, sort, desc, display, size, savedFilters])
 
   // Apply an incoming deep-link preset (from Home's shelf headers).
   useEffect(() => {
@@ -1678,7 +1685,8 @@ function FilterValues({
   const { values, counts } = useMemo(() => {
     const vals = def ? def.values(items) : []
     const tally = new Map<string, number>()
-    if (def) {
+    // Progress is not on the book itself, so there is nothing to count by here.
+    if (def && def.id !== 'progress') {
       // Count through the group's own accessor so the number always matches
       // what the filter will actually select. One item at a time is the only
       // way to attribute a value to a book, but the per-call uniq/sort is over
@@ -1686,7 +1694,8 @@ function FilterValues({
       const single: ABSLibraryItem[] = [items[0]]
       for (const it of items) {
         single[0] = it
-        for (const v of def.values(single)) tally.set(v, (tally.get(v) ?? 0) + 1)
+        for (const v of def.valuesOf?.(it) ?? def.values(single))
+          tally.set(v, (tally.get(v) ?? 0) + 1)
       }
     }
     return { values: vals, counts: tally }
@@ -1840,6 +1849,18 @@ function BookListRowBase({
           {itemAuthor(item)}
         </AppText>
       </View>
+      {ebookFormatOf(item) ? (
+        <View
+          style={styles.ebookMark}
+          accessible
+          accessibilityLabel={`${ebookFormatOf(item)} ebook`}
+        >
+          <Icon name={icons.book} size={15} color={colors.textMuted} />
+          <AppText variant="caption" color={colors.textMuted}>
+            {ebookFormatOf(item)}
+          </AppText>
+        </View>
+      ) : null}
       {!selecting ? <IconButton name={icons.chevronRight} color={colors.textMuted} /> : null}
     </Touchable>
   )
@@ -2576,6 +2597,7 @@ const makeStyles = (colors: Palette) =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.hairline,
     },
+    ebookMark: { flexDirection: 'row', alignItems: 'center', gap: 3 },
     filterRowTrail: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: 180 },
     filterBack: {
       flexDirection: 'row',
