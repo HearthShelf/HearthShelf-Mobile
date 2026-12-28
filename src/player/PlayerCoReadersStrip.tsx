@@ -6,8 +6,6 @@
  * this one too?" into reading together.
  */
 import { useCallback, useRef, useState } from 'react'
-import { StyleSheet, useWindowDimensions } from 'react-native'
-import { BottomSheetScrollView } from '@gorhom/bottom-sheet'
 import { useRouter } from 'expo-router'
 import { joinNames, type HSCoReader, type HSReaderProgress } from '@hearthshelf/core'
 import { createClub, inviteClubUsers } from '@/api/clubs'
@@ -21,7 +19,6 @@ import { ActionRow } from '@/ui/ActionRow'
 import { AppText, Sheet, type SheetRef } from '@/ui/primitives'
 import { icons } from '@/ui/icons'
 import { haptics } from '@/ui/haptics'
-import { spacing } from '@/ui/theme'
 import { useColors } from '@/ui/ThemeProvider'
 
 const CLUB_NAME_MAX = 120
@@ -58,7 +55,6 @@ export function PlayerCoReadersStrip({
 }) {
   const colors = useColors()
   const router = useRouter()
-  const { height } = useWindowDimensions()
   const sheetRef = useRef<SheetRef>(null)
   const [busy, setBusy] = useState(false)
 
@@ -143,42 +139,28 @@ export function PlayerCoReadersStrip({
           sheetRef.current?.present()
         }}
       />
-      <Sheet
-        ref={sheetRef}
-        kicker={title}
-        title={joinNames(names)}
-        maxDynamicContentSize={height * 0.8}
-      >
-        <BottomSheetScrollView
-          style={{ maxHeight: height * 0.65 }}
-          contentContainerStyle={styles.body}
-        >
-          <AppText variant="meta" color={colors.textMuted}>
-            {summary}
-          </AppText>
-          {reading.length ? (
-            <ActionRow
-              icon={icons.club}
-              label={busy ? 'Starting club…' : `Start a book club with ${joinNames(readingNames)}`}
-              disabled={busy}
-              onPress={() => void startClub()}
-            />
-          ) : null}
-          {readers.map((reader) => (
-            <ActionRow
-              key={reader.userId}
-              icon={reader.isFinished ? icons.checkCircle : icons.person}
-              label={`View ${reader.username}'s profile`}
-              chevron
-              onPress={() => openProfile(reader.userId)}
-            />
-          ))}
-        </BottomSheetScrollView>
+      <Sheet ref={sheetRef} kicker={title} title={joinNames(names)} scrolls>
+        <AppText variant="meta" color={colors.textMuted}>
+          {summary}
+        </AppText>
+        {reading.length ? (
+          <ActionRow
+            icon={icons.club}
+            label={busy ? 'Starting club…' : `Start a book club with ${joinNames(readingNames)}`}
+            disabled={busy}
+            onPress={() => void startClub()}
+          />
+        ) : null}
+        {readers.map((reader) => (
+          <ActionRow
+            key={reader.userId}
+            icon={reader.isFinished ? icons.checkCircle : icons.person}
+            label={`View ${reader.username}'s profile`}
+            chevron
+            onPress={() => openProfile(reader.userId)}
+          />
+        ))}
       </Sheet>
     </>
   )
 }
-
-const styles = StyleSheet.create({
-  body: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
-})

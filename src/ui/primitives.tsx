@@ -18,6 +18,7 @@ import {
   type StyleProp,
   type TextStyle,
   type ViewStyle,
+  useWindowDimensions,
 } from 'react-native'
 import Animated, {
   Easing,
@@ -30,6 +31,7 @@ import { BlurTargetView } from 'expo-blur'
 import {
   BottomSheetModal,
   BottomSheetBackdrop,
+  BottomSheetScrollView,
   BottomSheetView,
   type BottomSheetModalProps,
 } from '@gorhom/bottom-sheet'
@@ -731,6 +733,11 @@ export const Sheet = forwardRef<
      *  Needed when a child scroll view's maxHeight can't bound the measured
      *  content on its own - the sheet stops growing past this. */
     maxDynamicContentSize?: BottomSheetModalProps['maxDynamicContentSize']
+    /** Fit the content, and scroll once it is taller than most of the screen.
+     *  For lists of unknown length. Do not nest a BottomSheetScrollView in a
+     *  dynamic sheet instead: it reports only its own content as the sheet's
+     *  height, so the header's worth of rows ends up below the screen. */
+    scrolls?: boolean
     /** How this modal behaves when presented over another (default 'replace').
      *  Use 'push' to layer a sub-sheet on top of its opener. */
     stackBehavior?: BottomSheetModalProps['stackBehavior']
@@ -744,6 +751,7 @@ export const Sheet = forwardRef<
     subtitle,
     snapPoints,
     maxDynamicContentSize,
+    scrolls,
     stackBehavior,
     onDismiss,
   },
@@ -752,6 +760,7 @@ export const Sheet = forwardRef<
   const colors = useColors()
   const styles = useStyles()
   const insets = useSafeAreaInsets()
+  const { height: windowHeight } = useWindowDimensions()
   const header = (kicker || title || subtitle) && (
     <View style={styles.sheetHeader}>
       {kicker ? (
@@ -778,7 +787,9 @@ export const Sheet = forwardRef<
       snapPoints={snapPoints}
       topInset={insets.top}
       enableDynamicSizing={dynamic}
-      maxDynamicContentSize={dynamic ? maxDynamicContentSize : undefined}
+      maxDynamicContentSize={
+        dynamic ? (maxDynamicContentSize ?? (scrolls ? windowHeight * 0.8 : undefined)) : undefined
+      }
       stackBehavior={stackBehavior}
       onDismiss={onDismiss}
       handleIndicatorStyle={{ backgroundColor: colors.textFaint }}
@@ -787,7 +798,12 @@ export const Sheet = forwardRef<
         <BottomSheetBackdrop {...props} appearsOnIndex={0} disappearsOnIndex={-1} opacity={0.55} />
       )}
     >
-      {dynamic ? (
+      {dynamic && scrolls ? (
+        <BottomSheetScrollView contentContainerStyle={styles.sheetBody}>
+          {header}
+          {children}
+        </BottomSheetScrollView>
+      ) : dynamic ? (
         <BottomSheetView style={styles.sheetBody}>
           {header}
           {children}

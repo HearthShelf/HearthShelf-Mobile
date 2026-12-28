@@ -1,7 +1,6 @@
 /** Choosing one value from a list: a settings row that opens a sheet of choices. */
 import { useRef } from 'react'
-import { Dimensions, Pressable, View } from 'react-native'
-import { BottomSheetScrollView } from '@gorhom/bottom-sheet'
+import { Pressable, View } from 'react-native'
 import { Icon, icons } from '@/ui/icons'
 import { AppText, Sheet, type SheetRef } from '@/ui/primitives'
 import { SettingsRow } from '@/ui/settingsControls'
@@ -68,7 +67,6 @@ export function LibraryPicker({
   last?: boolean
 }) {
   const sheet = useRef<SheetRef>(null)
-  const height = Dimensions.get('window').height
   return (
     <>
       <SettingsRow
@@ -77,22 +75,20 @@ export function LibraryPicker({
         onPress={() => sheet.current?.present()}
         last={last}
       />
-      <Sheet ref={sheet} title={title} maxDynamicContentSize={height * 0.8}>
-        <BottomSheetScrollView style={{ maxHeight: height * 0.65 }}>
-          <View>
-            {options.map((option) => (
-              <LibraryChoiceRow
-                key={option.value}
-                label={option.label}
-                selected={option.value === value}
-                onPress={() => {
-                  onChange(option.value)
-                  sheet.current?.dismiss()
-                }}
-              />
-            ))}
-          </View>
-        </BottomSheetScrollView>
+      <Sheet ref={sheet} title={title} scrolls>
+        <View>
+          {options.map((option) => (
+            <LibraryChoiceRow
+              key={option.value}
+              label={option.label}
+              selected={option.value === value}
+              onPress={() => {
+                onChange(option.value)
+                sheet.current?.dismiss()
+              }}
+            />
+          ))}
+        </View>
       </Sheet>
     </>
   )
