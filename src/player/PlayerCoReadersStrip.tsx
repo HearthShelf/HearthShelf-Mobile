@@ -1,14 +1,15 @@
 /**
  * "Also reading this": shown on the player when other people on the server are
- * partway through the playing book, or finished it recently, and no club of
+ * partway through the playing book, or have finished it, and no club of
  * yours is reading it. Tapping it offers to start a club with the people still
  * reading, or to open anyone's profile - the nudge that turns "oh, you're on
  * this one too?" into reading together.
  */
 import { useCallback, useRef, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, useWindowDimensions } from 'react-native'
+import { BottomSheetScrollView } from '@gorhom/bottom-sheet'
 import { useRouter } from 'expo-router'
-import type { HSCoReader, HSReaderProgress } from '@hearthshelf/core'
+import { joinNames, type HSCoReader, type HSReaderProgress } from '@hearthshelf/core'
 import { createClub, inviteClubUsers } from '@/api/clubs'
 import { getMeId } from '@/api/me'
 import {
@@ -24,12 +25,6 @@ import { spacing } from '@/ui/theme'
 import { useColors } from '@/ui/ThemeProvider'
 
 const CLUB_NAME_MAX = 120
-
-function joinNames(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? ''
-  if (names.length === 2) return `${names[0]} and ${names[1]}`
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-}
 
 /** The co-readers plus the current reader at their live position, so the rail
  *  shows where you are against them. */
@@ -63,6 +58,7 @@ export function PlayerCoReadersStrip({
 }) {
   const colors = useColors()
   const router = useRouter()
+  const { height } = useWindowDimensions()
   const sheetRef = useRef<SheetRef>(null)
   const [busy, setBusy] = useState(false)
 
@@ -147,8 +143,16 @@ export function PlayerCoReadersStrip({
           sheetRef.current?.present()
         }}
       />
-      <Sheet ref={sheetRef} kicker={title} title={joinNames(names)}>
-        <View style={styles.body}>
+      <Sheet
+        ref={sheetRef}
+        kicker={title}
+        title={joinNames(names)}
+        maxDynamicContentSize={height * 0.8}
+      >
+        <BottomSheetScrollView
+          style={{ maxHeight: height * 0.65 }}
+          contentContainerStyle={styles.body}
+        >
           <AppText variant="meta" color={colors.textMuted}>
             {summary}
           </AppText>
@@ -169,7 +173,7 @@ export function PlayerCoReadersStrip({
               onPress={() => openProfile(reader.userId)}
             />
           ))}
-        </View>
+        </BottomSheetScrollView>
       </Sheet>
     </>
   )

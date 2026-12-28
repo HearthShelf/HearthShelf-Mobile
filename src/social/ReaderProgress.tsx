@@ -8,7 +8,7 @@
  */
 import { useMemo, type ReactNode } from 'react'
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
-import { formatTimestamp } from '@hearthshelf/core'
+import { formatTimestamp, joinNames } from '@hearthshelf/core'
 import type { HSNote, HSNoteStub, HSReaderProgress } from '@hearthshelf/core'
 import { avatarUrl } from '@/api/abs'
 import { getMeId } from '@/api/me'
@@ -25,6 +25,8 @@ interface ReaderPip {
   fraction: number
   me: boolean
   finished: boolean
+  /** Everyone this pip stands for: finishers share one. */
+  label: string
 }
 
 export function readerFraction(reader: HSReaderProgress): number | null {
@@ -38,7 +40,9 @@ function clampFraction(position: number, duration: number): number {
 }
 
 /** Pips sorted by progress, capped to the furthest `maxPips`, always keeping
- *  the current reader. A live `position` overrides the server's row for "me". */
+ *  the current reader. A live `position` overrides the server's row for "me".
+ *  Everyone who finished would sit on the same spot at the end, so one pip
+ *  stands in for all of them and leaves the rest for people still reading. */
 function readerPips(
   readers: HSReaderProgress[],
   meId: string,
@@ -46,8 +50,11 @@ function readerPips(
   duration: number,
   maxPips: number,
 ): ReaderPip[] {
+  const done = readers.filter((r) => r.isFinished && !(meId && r.userId === meId))
   const pips = readers.flatMap<ReaderPip>((reader) => {
     const isMe = !!meId && reader.userId === meId
+    const finished = !isMe && !!reader.isFinished
+    if (finished && reader !== done[0]) return []
     const fraction =
       isMe && position != null && duration > 0
         ? clampFraction(position, duration)
@@ -59,7 +66,8 @@ function readerPips(
         name: reader.username,
         fraction,
         me: isMe,
-        finished: !isMe && !!reader.isFinished,
+        finished,
+        label: finished ? joinNames(done.map((r) => r.username)) : reader.username,
       },
     ]
   })
@@ -235,7 +243,7 @@ export function ReaderProgressRail({
             pip.me && styles.pipMe,
           ]}
           accessible={pip.finished}
-          accessibilityLabel={pip.finished ? `${pip.name} finished the book` : undefined}
+          accessibilityLabel={pip.finished ? `${pip.label} finished the book` : undefined}
         >
           <View style={pip.finished && styles.pipFinishedFace}>
             <Avatar uri={avatarUrl(pip.id)} size={18} name={pip.name} />
