@@ -29,6 +29,7 @@ import {
 import {
   ABS_ENDPOINTS,
   cfiStorageKey,
+  READ_ALONG_COLORS,
   READER_THEMES,
   READER_SIZE_MIN,
   READER_SIZE_MAX,
@@ -40,12 +41,15 @@ import { getSession } from '@/api/session'
 import { getItemDetail } from '@/api/abs'
 import { isOfflineMode } from '@/player/syncState'
 import { downloadFor } from '@/player/downloads'
+import { getIsPlaying, getTrackId, subscribe, togglePlay } from '@/player/store'
+import { playItemById } from '@/player/playback'
 import { useTheme } from '@/ui/ThemeProvider'
 import { AppText, IconButton } from '@/ui/primitives'
 import { icons } from '@/ui/icons'
 import { haptics } from '@/ui/haptics'
 import { useReaderFileSystem } from '@/reader/readerFileSystem'
 import { buildReaderTheme } from '@/reader/readerTheme'
+import { useReadAlong } from '@/reader/useReadAlong'
 import { READER_FONT_FAMILIES } from '@/reader/readerPrefs'
 import {
   getReaderPrefs,
@@ -173,10 +177,19 @@ function ReaderInner() {
   const insets = useSafeAreaInsets()
   const { colors } = useTheme()
   const prefs = useReaderPrefs()
-  const { goToLocation, goPrevious, goNext, changeTheme, changeFontSize, toc, locations } =
-    useReader()
+  const {
+    goToLocation,
+    goPrevious,
+    goNext,
+    changeTheme,
+    changeFontSize,
+    injectJavascript,
+    toc,
+    locations,
+  } = useReader()
 
   const [src, setSrc] = useState<string | null>(null)
+  const [rendered, setRendered] = useState(false)
   const [title, setTitle] = useState('Reading')
   const [error, setError] = useState<string | null>(null)
   const [panel, setPanel] = useState<'settings' | 'chapters' | null>(null)
@@ -243,6 +256,21 @@ function ReaderInner() {
     }
   }, [id])
 
+  const readAlong = useReadAlong({
+    itemId: id,
+    ready: rendered,
+    color: READ_ALONG_COLORS[prefs.theme],
+    injectJavascript,
+  })
+  const isPlaying = useSyncExternalStore(subscribe, getIsPlaying, getIsPlaying)
+  const listening = isPlaying && readAlong.active
+  const toggleListening = () => {
+    if (!id) return
+    haptics.select()
+    if (getTrackId() === id) togglePlay()
+    else void playItemById(id)
+  }
+
   // Re-apply the theme + size whenever the actual pref VALUES change (after the
   // book renders). Depend on the primitive fields, not the prefs object or the
   // changeTheme/changeFontSize identities - useReader() returns fresh function
@@ -259,6 +287,9 @@ function ReaderInner() {
   const onLocationChange = useCallback(
     (_total: number, current: Location, progress: number, section: Section | null) => {
       if (!id) return
+      // The first location means the page is up. The library's onRendered never
+      // arrives for many books: it throws while turning the section into JSON.
+      setRendered(true)
       const cfi = current?.start?.cfi
       if (cfi) void AsyncStorage.setItem(cfiStorageKey(id), cfi)
       const displayed = current?.start?.displayed
@@ -434,6 +465,7 @@ function ReaderInner() {
             flow={prefs.layout === 'paged' ? 'paginated' : 'scrolled-doc'}
             onLocationChange={onLocationChange}
             onDisplayError={(reason) => setError(reason)}
+            onWebViewMessage={readAlong.onMessage}
             // Book files are untrusted: never run their scripts or open popups.
             // The library defaults scripts ON for iOS only.
             allowScriptedContent={false}
@@ -444,6 +476,20 @@ function ReaderInner() {
             <ActivityIndicator color={readerTheme.ink} />
             <AppText style={{ color: readerTheme.faint, marginTop: 12 }}>Opening book...</AppText>
           </View>
+        )}
+        {readAlong.active && !readAlong.following && (
+          <Pressable
+            onPress={readAlong.follow}
+            accessibilityRole="button"
+            style={[
+              styles.followPill,
+              { backgroundColor: readerTheme.surface, borderColor: readerTheme.line },
+            ]}
+          >
+            <AppText style={{ color: readerTheme.ink, fontSize: 14, fontWeight: '600' }}>
+              Back to the narration
+            </AppText>
+          </Pressable>
         )}
       </View>
 
@@ -471,6 +517,14 @@ function ReaderInner() {
           ) : null}
         </View>
         <View style={styles.posSliderRow}>
+          {readAlong.available && (
+            <IconButton
+              accessibilityLabel={listening ? 'Pause' : 'Listen while you read'}
+              name={listening ? icons.pause : icons.play}
+              onPress={toggleListening}
+              color={readerTheme.ink}
+            />
+          )}
           <IconButton
             accessibilityLabel="Previous page"
             name={icons.chevronLeft}
@@ -665,6 +719,15 @@ const styles = StyleSheet.create({
   },
   title: { flex: 1, fontSize: 15, fontWeight: '600' },
   stage: { flex: 1 },
+  followPill: {
+    position: 'absolute',
+    bottom: 12,
+    alignSelf: 'center',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
   pagebar: {
     paddingHorizontal: 12,
     paddingTop: 6,

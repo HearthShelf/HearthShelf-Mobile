@@ -172,7 +172,7 @@ type ABSRequestOptions = {
   timeoutMs?: number
 }
 
-async function absRequest<T>(
+export async function absRequest<T>(
   path: string,
   init?: RequestInit,
   isRetry = false,
