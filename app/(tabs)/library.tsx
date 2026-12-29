@@ -10,7 +10,7 @@
  * once (ABS limit=0) and filters/sorts/displays client-side, the same pattern
  * the web app's Library page already proves out.
  */
-import { useFollowsAudio } from '@/store/readAlongBooks'
+import { useFollowsAudio, useReadAlongBooks } from '@/store/readAlongBooks'
 import {
   memo,
   useCallback,
@@ -972,12 +972,13 @@ function BooksView({
   progressRef.current = progressOf
   const progressDep = usesProgress ? progressOf : null
 
+  const readAlongBooks = useReadAlongBooks()
   const filtered = useMemo(
-    () => (items ? applyLibraryFilters(items, filters, progressRef.current) : []),
+    () => (items ? applyLibraryFilters(items, filters, progressRef.current, readAlongBooks) : []),
     // progressOf is reached through progressRef; progressDep decides when a
     // progress change should force a recompute at all.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, filters, progressDep],
+    [items, filters, progressDep, readAlongBooks],
   )
   const sorted = useMemo(
     () => sortItems(filtered, sort, desc, progressRef.current, shuffleSeed),
@@ -1681,11 +1682,12 @@ function FilterValues({
   const styles = useStyles()
   const [query, setQuery] = useState('')
   const def = FILTER_GROUPS.find((g) => g.id === group)
+  const readAlongBooks = useReadAlongBooks()
 
   // Values and their counts are derived once per group, not per keystroke.
   // The count turns blind scrolling into a decision ("Sanderson - 23").
   const { values, counts } = useMemo(() => {
-    const vals = def ? def.values(items) : []
+    const vals = def ? def.values(items, readAlongBooks) : []
     const tally = new Map<string, number>()
     // Progress is not on the book itself, so there is nothing to count by here.
     if (def && def.id !== 'progress') {
@@ -1696,12 +1698,12 @@ function FilterValues({
       const single: ABSLibraryItem[] = [items[0]]
       for (const it of items) {
         single[0] = it
-        for (const v of def.valuesOf?.(it) ?? def.values(single))
+        for (const v of def.valuesOf?.(it, readAlongBooks) ?? def.values(single))
           tally.set(v, (tally.get(v) ?? 0) + 1)
       }
     }
     return { values: vals, counts: tally }
-  }, [def, items])
+  }, [def, items, readAlongBooks])
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()

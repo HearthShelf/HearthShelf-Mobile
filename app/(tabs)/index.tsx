@@ -92,6 +92,7 @@ import {
   type BookActionsSource,
 } from '@/ui/BookActionsSheet'
 import { BookTile } from '@/ui/BookTile'
+import { EbookBadge } from '@/ui/EbookBadge'
 import { getServerQueue } from '@/api/queue'
 import {
   setQueueItems,
@@ -199,6 +200,12 @@ export default function HomeScreen() {
   )
   const hero = visibleInProgress[0]
   const heroId = hero?.id
+  const playingId = nowPlaying?.itemId
+  const playingItem = useMemo(() => {
+    if (!playingId) return undefined
+    const books = [inProgress, ...shelves.map((s) => (s.type === 'book' ? s.entities : []))]
+    return books.flat().find((it) => it.id === playingId)
+  }, [playingId, inProgress, shelves])
   // Mirror the hero into the home-screen widget while the player is empty, so
   // the widget shows the book the listener is actually mid-way through rather
   // than "Your hearth is ready". No-ops once a book is loaded - the player owns
@@ -800,6 +807,7 @@ export default function HomeScreen() {
         {nowPlaying ? (
           <PlayerHero
             nowPlaying={nowPlaying}
+            item={playingItem}
             isPlaying={isPlaying}
             position={position}
             onOpen={() => router.push('/player')}
@@ -1151,6 +1159,7 @@ function ContinueHero({
           />
         </ImageBackground>
 
+        <EbookBadge item={item} style={styles.heroEbook} />
         <View style={styles.heroInner}>
           <View style={styles.heroBody}>
             <AppText variant="eyebrow" color={HERO_EYEBROW}>
@@ -1202,11 +1211,14 @@ function ContinueHero({
  */
 function PlayerHero({
   nowPlaying,
+  item,
   isPlaying,
   position,
   onOpen,
 }: {
   nowPlaying: NonNullable<ReturnType<typeof getState>['nowPlaying']>
+  /** The playing book as Home's lists carry it, when one of them has it. */
+  item: ABSLibraryItem | undefined
   isPlaying: boolean
   position: number
   onOpen: () => void
@@ -1246,6 +1258,7 @@ function PlayerHero({
           />
         </ImageBackground>
 
+        <EbookBadge item={item} style={styles.heroEbook} />
         <View style={styles.heroInner}>
           <View style={styles.heroBody}>
             <AppText variant="eyebrow" color={HERO_EYEBROW}>
@@ -1604,6 +1617,7 @@ const makeStyles = (colors: Palette, shadow: ReturnType<typeof useTheme>['shadow
       gap: spacing.sm,
     },
     heroBody: {},
+    heroEbook: { position: 'absolute', top: 10, right: 14 },
     // Bottom cluster: progress, then the primary control. Grouped so the whole
     // block stays pinned to the end of the column as the text above it grows.
     heroFoot: { gap: spacing.sm },

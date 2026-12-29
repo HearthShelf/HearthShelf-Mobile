@@ -10,11 +10,11 @@ import { memo, useSyncExternalStore } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ABSLibraryItem } from '@hearthshelf/core'
-import { coverHue, coverInitial, ebookFormatOf, READ_ALONG_GOLD } from '@hearthshelf/core'
-import { useFollowsAudio } from '@/store/readAlongBooks'
+import { coverHue, coverInitial } from '@hearthshelf/core'
 import { coverUrl, itemAuthor, itemTitle } from '@/api/abs'
 import { getSettingsState, subscribeSettings, COVER_ASPECT_RATIO } from '@/store/settings'
 import { AppText, Cover } from './primitives'
+import { EbookBadge } from './EbookBadge'
 import { SpringPressable } from './motion'
 import { Icon, icons } from './icons'
 import { radius, spacing } from './theme'
@@ -79,8 +79,6 @@ function BookTileBase({
   const colors = useColors()
   const { coverAspect } = useSyncExternalStore(subscribeSettings, getSettingsState)
   const title = itemTitle(item)
-  const ebook = ebookFormatOf(item)
-  const followsAudio = useFollowsAudio(item.id)
   const inProgress = progress != null && progress > 0 && progress < 1
   const showChip = !selecting && !!onQuickPlay && inProgress
   const openDetail = () => router.push(from ? `/item/${item.id}?from=${from}` : `/item/${item.id}`)
@@ -105,20 +103,7 @@ function BookTileBase({
             <Icon name={icons.check} size={13} color={colors.onAccent} />
           </View>
         ) : null}
-        {ebook && !selecting ? (
-          <View
-            style={[styles.ebookBadge, { backgroundColor: colors.scrim }]}
-            pointerEvents="none"
-            accessible
-            accessibilityLabel={`Has a ${ebook} ebook${followsAudio ? ' that follows the audio' : ''}`}
-          >
-            <Icon
-              name={icons.book}
-              size={13}
-              color={followsAudio ? READ_ALONG_GOLD : colors.scrimInk}
-            />
-          </View>
-        ) : null}
+        {!selecting ? <EbookBadge item={item} style={styles.ebookBadge} /> : null}
         {showChip ? (
           <Pressable
             onPress={(e) => {
@@ -225,11 +210,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: spacing.sm,
     left: spacing.sm,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   check: {
     position: 'absolute',

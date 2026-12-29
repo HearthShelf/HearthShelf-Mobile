@@ -54,6 +54,14 @@ async function refresh() {
   }
 }
 
+/** Every book whose page can follow its audio, by item id. */
+export function useReadAlongBooks(): ReadonlySet<string> {
+  useEffect(() => {
+    void refresh()
+  }, [])
+  return useSyncExternalStore(subscribe, getBooks, getBooks)
+}
+
 /** True when this book's page can follow its audio. */
 export function useFollowsAudio(itemId: string | null | undefined): boolean {
   useEffect(() => {
