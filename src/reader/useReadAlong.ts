@@ -1,5 +1,5 @@
 /**
- * Read+Listen on the phone. The shared page engine from @hearthshelf/core runs
+ * Read with audio on the phone. The shared page engine from @hearthshelf/core runs
  * inside the reader's WebView (injected as text, see
  * scripts/gen-read-along-script.mjs); this hook feeds it the timings and the
  * player's position, and carries its messages back.

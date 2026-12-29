@@ -19,15 +19,6 @@ import { Reader, ReaderProvider, useReader } from '@epubjs-react-native/core'
 import type { Location, Section } from '@epubjs-react-native/core'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
-  cacheDirectory,
-  createDownloadResumable,
-  deleteAsync,
-  documentDirectory,
-  getInfoAsync,
-  moveAsync,
-} from 'expo-file-system/legacy'
-import {
-  ABS_ENDPOINTS,
   cfiStorageKey,
   READ_ALONG_COLORS,
   READER_THEMES,
@@ -37,131 +28,22 @@ import {
   type ReaderTheme,
   type ReaderFont,
 } from '@hearthshelf/core'
-import { getSession } from '@/api/session'
 import { getItemDetail } from '@/api/abs'
 import { isOfflineMode } from '@/player/syncState'
 import { downloadFor } from '@/player/downloads'
-import { getIsPlaying, getTrackId, subscribe, togglePlay } from '@/player/store'
+import { getHasTrack, getIsPlaying, getTrackId, subscribe, togglePlay } from '@/player/store'
 import { playItemById } from '@/player/playback'
+import { MINI_PLAYER_HEIGHT } from '@/player/MiniPlayer'
 import { useTheme } from '@/ui/ThemeProvider'
 import { AppText, IconButton } from '@/ui/primitives'
 import { icons } from '@/ui/icons'
 import { haptics } from '@/ui/haptics'
+import { EbookError, ebookErrorText, fetchEbookFileUri } from '@/reader/ebookFile'
 import { useReaderFileSystem } from '@/reader/readerFileSystem'
 import { buildReaderTheme } from '@/reader/readerTheme'
 import { useReadAlong } from '@/reader/useReadAlong'
 import { READER_FONT_FAMILIES } from '@/reader/readerPrefs'
-import {
-  getReaderPrefs,
-  setReaderPref,
-  subscribeReaderPrefs,
-  hydrateReaderPrefs,
-} from '@/reader/readerPrefs'
-
-function useReaderPrefs(): ReaderPrefs {
-  return useSyncExternalStore(subscribeReaderPrefs, getReaderPrefs, getReaderPrefs)
-}
-
-// Download the EPUB with the ABS token to a cache file and return its file://
-// URI. The reader detects a ".epub" file source and loads it with epub.js/jszip
-// straight from the file (WebView file access is enabled). We deliberately do
-// NOT base64-inline the book: that bloats index.html to the book's size and
-// crashes the WebView renderer on large books (DCC). We also can't use
-// fetch().blob() - RN can't build a Blob from the response ArrayBuffer.
-//
-// The last copy opened stays in the cache, so a book read before still opens
-// with no connection (or on Wi-Fi that hangs instead of failing).
-
-/** Give up on a download that has received nothing for this long. A whole-file
- *  deadline would cut off a big book on a slow but working link. */
-const EBOOK_STALL_MS = 20000
-/** With a cached copy on hand, wait only this long for a fresh one. */
-const EBOOK_FRESH_WAIT_MS = 8000
-
-class EbookError extends Error {}
-
-async function cachedEbookUri(fileUri: string): Promise<string | null> {
-  try {
-    const info = await getInfoAsync(fileUri)
-    return info.exists && !info.isDirectory && (info.size ?? 0) > 0 ? fileUri : null
-  } catch {
-    return null
-  }
-}
-
-async function downloadEbook(url: string, token: string, fileUri: string): Promise<string> {
-  // Downloaded beside the cached copy and moved over it only when complete, so a
-  // dropped connection never leaves a broken book in place of a good one.
-  const partUri = `${fileUri}.part`
-  let lastProgressAt = Date.now()
-  const task = createDownloadResumable(
-    url,
-    partUri,
-    { headers: { Authorization: `Bearer ${token}`, Accept: 'application/epub+zip' } },
-    () => {
-      lastProgressAt = Date.now()
-    },
-  )
-  let stalled = false
-  const watchdog = setInterval(() => {
-    if (Date.now() - lastProgressAt > EBOOK_STALL_MS) {
-      stalled = true
-      void task.cancelAsync().catch(() => {})
-    }
-  }, 2000)
-  try {
-    const dl = await task.downloadAsync()
-    if (stalled || !dl) throw new EbookError('stalled')
-    if (dl.status !== 200) throw new EbookError(`ebook ${dl.status}`)
-    // iOS refuses to move onto an existing file.
-    await deleteAsync(fileUri, { idempotent: true })
-    await moveAsync({ from: partUri, to: fileUri })
-    return fileUri
-  } catch (e) {
-    void deleteAsync(partUri, { idempotent: true }).catch(() => {})
-    throw stalled ? new EbookError('stalled') : e
-  } finally {
-    clearInterval(watchdog)
-  }
-}
-
-async function fetchEbookFileUri(itemId: string): Promise<string> {
-  const dir = cacheDirectory ?? documentDirectory
-  if (!dir) throw new EbookError('no_cache_dir')
-  const fileUri = `${dir}reader-${itemId}.epub`
-  const cached = await cachedEbookUri(fileUri)
-  const session = getSession()
-  if (isOfflineMode() || !session) {
-    if (cached) return cached
-    throw new EbookError('offline')
-  }
-  const url = `${session.serverUrl}${ABS_ENDPOINTS.itemEbook(itemId)}`
-  const fresh = downloadEbook(url, session.token, fileUri)
-  if (!cached) return fresh
-  // Prefer a fresh copy, but don't keep the reader waiting on bad Wi-Fi when a
-  // good one is already here.
-  fresh.catch(() => {})
-  try {
-    return await Promise.race([
-      fresh,
-      new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new EbookError('slow')), EBOOK_FRESH_WAIT_MS),
-      ),
-    ])
-  } catch {
-    return cached
-  }
-}
-
-/** Plain words for why the book didn't open. */
-function ebookErrorText(code: string): string {
-  if (code === 'offline') {
-    return "You're offline, and this book hasn't been opened on this phone before. Open it once while online to read it anywhere."
-  }
-  if (code === 'stalled') return 'The download stopped. Check your connection and try again.'
-  if (code.startsWith('ebook ')) return 'Your server could not send this book.'
-  return 'Check your connection and try again.'
-}
+import { hydrateReaderPrefs, setReaderPref, useReaderPrefs } from '@/reader/readerPrefs'
 
 export default function ReaderScreen() {
   return (
@@ -264,6 +146,9 @@ function ReaderInner() {
   })
   const isPlaying = useSyncExternalStore(subscribe, getIsPlaying, getIsPlaying)
   const listening = isPlaying && readAlong.active
+  // The mini player sits below the page while anything is loaded in the player.
+  const hasTrack = useSyncExternalStore(subscribe, getHasTrack, getHasTrack)
+  const miniPlayerIsThis = useSyncExternalStore(subscribe, getTrackId, getTrackId) === id
   const toggleListening = () => {
     if (!id) return
     haptics.select()
@@ -496,7 +381,12 @@ function ReaderInner() {
       {/* Bottom position bar: scope pill + chapter/estimate row, then the
           draggable position slider flanked by single-step page arrows. Mirrors
           the audio scrubber so both mediums scrub the same way (D-CONSIST). */}
-      <View style={[styles.pagebar, { paddingBottom: insets.bottom + 8 }]}>
+      <View
+        style={[
+          styles.pagebar,
+          { paddingBottom: insets.bottom + 8 + (hasTrack ? MINI_PLAYER_HEIGHT : 0) },
+        ]}
+      >
         <View style={styles.posInfoRow}>
           <Pressable
             onPress={() => {
@@ -517,7 +407,7 @@ function ReaderInner() {
           ) : null}
         </View>
         <View style={styles.posSliderRow}>
-          {readAlong.available && (
+          {readAlong.available && !miniPlayerIsThis && (
             <IconButton
               accessibilityLabel={listening ? 'Pause' : 'Listen while you read'}
               name={listening ? icons.pause : icons.play}

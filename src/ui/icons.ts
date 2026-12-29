@@ -153,6 +153,7 @@ export const icons = {
   checkCircleFilled: 'check-circle',
   link: 'link',
   image: 'image',
+  fullScreen: 'open-in-full',
   scan: 'find-replace',
   add: 'add',
   minus: 'remove',

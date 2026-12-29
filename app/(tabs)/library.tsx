@@ -10,6 +10,7 @@
  * once (ABS limit=0) and filters/sorts/displays client-side, the same pattern
  * the web app's Library page already proves out.
  */
+import { useFollowsAudio } from '@/store/readAlongBooks'
 import {
   memo,
   useCallback,
@@ -55,6 +56,7 @@ import {
   coverHue,
   applyLibraryFilters,
   ebookFormatOf,
+  READ_ALONG_GOLD,
   filterChipLabel,
   FILTER_GROUPS,
 } from '@hearthshelf/core'
@@ -1822,6 +1824,7 @@ function BookListRowBase({
   const router = useRouter()
   const colors = useColors()
   const styles = useStyles()
+  const followsAudio = useFollowsAudio(item.id)
   return (
     <Touchable
       style={[styles.listRow, selected && styles.listRowSelected]}
@@ -1853,9 +1856,13 @@ function BookListRowBase({
         <View
           style={styles.ebookMark}
           accessible
-          accessibilityLabel={`${ebookFormatOf(item)} ebook`}
+          accessibilityLabel={`${ebookFormatOf(item)} ebook${followsAudio ? ' that follows the audio' : ''}`}
         >
-          <Icon name={icons.book} size={15} color={colors.textMuted} />
+          <Icon
+            name={icons.book}
+            size={15}
+            color={followsAudio ? READ_ALONG_GOLD : colors.textMuted}
+          />
           <AppText variant="caption" color={colors.textMuted}>
             {ebookFormatOf(item)}
           </AppText>

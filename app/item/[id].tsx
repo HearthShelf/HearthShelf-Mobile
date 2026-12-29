@@ -115,6 +115,8 @@ import { ErrorState, Skeleton, SkeletonRow } from '@/ui/states'
 import { useIsOffline } from '@/api/useIsOffline'
 import { useConnection } from '@/api/ConnectionProvider'
 import { Icon } from '@/ui/icons'
+import { READ_ALONG_GOLD } from '@hearthshelf/core'
+import { useFollowsAudio } from '@/store/readAlongBooks'
 import { DeviceKindIcon } from '@/ui/DeviceKindIcon'
 import { useSheetBackHandler } from '@/ui/useBackHandler'
 import { AppTabBar, tabFromParam, useGoToTab } from '@/ui/AppTabBar'
@@ -157,6 +159,7 @@ export default function ItemDetailScreen() {
   const colors = useColors()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { id, from } = useLocalSearchParams<{ id: string; from?: string }>()
+  const followsAudio = useFollowsAudio(id)
   const active = tabFromParam(from, 'library')
   const { message, show } = useToast()
   const miniInset = useMiniPlayerInset()
@@ -749,7 +752,8 @@ export default function ItemDetailScreen() {
         {hasEbook && (
           <ActionSquare
             icon={icons.readAlong}
-            label="Read"
+            iconColor={followsAudio ? READ_ALONG_GOLD : undefined}
+            label={followsAudio ? 'Read along' : 'Read'}
             onPress={() => {
               haptics.select()
               router.push(`/item/${detail.id}/read`)
@@ -1185,10 +1189,12 @@ function ActionSquare({
   icon,
   label,
   active,
+  iconColor,
   onPress,
   grow,
 }: {
   icon: (typeof icons)[keyof typeof icons]
+  iconColor?: string
   label: string
   active?: boolean
   onPress: () => void
@@ -1202,7 +1208,11 @@ function ActionSquare({
       style={[styles.square, active && styles.squareActive, grow && { flex: 1 }]}
       onPress={onPress}
     >
-      <Icon name={icon} size={22} color={active ? colors.brandHearth : colors.text} />
+      <Icon
+        name={icon}
+        size={22}
+        color={iconColor ?? (active ? colors.brandHearth : colors.text)}
+      />
       <AppText
         variant="caption"
         numberOfLines={1}

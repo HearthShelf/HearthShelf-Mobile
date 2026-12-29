@@ -40,7 +40,12 @@ export function miniPlayerHiddenOn(pathname: string): boolean {
  */
 const NO_TAB_BAR = ['/settings/admin', '/sign-in']
 
+/** The full-screen ebook reader: no tab bar, and always a mini player, because it
+ *  is the only audio control there. */
+export const isReader = (pathname: string) => /^\/item\/[^/]+\/read$/.test(pathname)
+
 export function hasBottomTabBar(pathname: string): boolean {
+  if (isReader(pathname)) return false
   return !NO_TAB_BAR.some((p) => pathname === p || pathname.startsWith(p + '/'))
 }
 
@@ -60,7 +65,8 @@ export function MiniPlayerDock() {
     subscribeSettings,
     () => getSettingsState().floatingNavOrientation,
   )
-  if (!hasTrack || immersive || hideMiniPlayer || miniPlayerHiddenOn(pathname)) return null
+  const hidden = hideMiniPlayer && !isReader(pathname)
+  if (!hasTrack || immersive || hidden || miniPlayerHiddenOn(pathname)) return null
   const hasTabBar = hasBottomTabBar(pathname)
   // With a vertical floating column, the nav hugs the bottom-right instead of
   // spanning the width, so the mini player drops to the bottom and only insets
@@ -72,6 +78,12 @@ export function MiniPlayerDock() {
   // (side margins + shadow) to match; with the classic docked tab bar it stays
   // flush and square-topped, sitting directly on the bar.
   return (
-    <MiniPlayer bottomOffset={offset} rightInset={rightInset} floating={floatingNav && hasTabBar} />
+    <MiniPlayer
+      bottomOffset={offset}
+      rightInset={rightInset}
+      floating={floatingNav && hasTabBar}
+      // Back to the player the reader was opened from, not a second one on top.
+      returnToPlayer={isReader(pathname)}
+    />
   )
 }

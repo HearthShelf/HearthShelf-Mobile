@@ -1,5 +1,5 @@
 /**
- * Read+Listen sentence timings (GET /hs/readalong/:itemId on the HearthShelf
+ * Read with audio sentence timings (GET /hs/readalong/:itemId on the HearthShelf
  * server). The last answer is kept beside the reader's cached copy of the book,
  * so a book that opens offline also follows the narration offline.
  */
@@ -11,6 +11,7 @@ import {
 } from 'expo-file-system/legacy'
 import {
   parseReadAlongTimings,
+  type HSReadAlongBooks,
   type HSReadAlongResponse,
   type ReadAlongTimings,
 } from '@hearthshelf/core'
@@ -41,4 +42,9 @@ export async function getReadAlong(itemId: string): Promise<ReadAlongTimings | n
   if (timings) await writeAsStringAsync(fileFor(itemId), JSON.stringify(timings)).catch(() => {})
   else await deleteAsync(fileFor(itemId), { idempotent: true }).catch(() => {})
   return timings
+}
+
+/** Ids of the books that can follow their audio. Throws when the server cannot say. */
+export async function getReadAlongBooks(): Promise<string[]> {
+  return (await absRequest<HSReadAlongBooks>('/hs/readalong'))?.items ?? []
 }

@@ -10,6 +10,7 @@
  * suits a phone rarely suits a desktop - but device scope is still stored
  * server-side and restored onto a reinstalled or brand-new device.
  */
+import { useSyncExternalStore } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { READER_SETTING_KEYS, readerPrefsFrom } from '@hearthshelf/core'
 import type { ReaderPrefs, ReaderFont } from '@hearthshelf/core'
@@ -91,4 +92,8 @@ function importLegacyReaderPrefs(): Promise<void> {
     })()
   }
   return legacyImported
+}
+
+export function useReaderPrefs(): ReaderPrefs {
+  return useSyncExternalStore(subscribeReaderPrefs, getReaderPrefs, getReaderPrefs)
 }

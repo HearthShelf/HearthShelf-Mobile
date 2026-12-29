@@ -36,7 +36,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated'
-import { coverHue, formatTimestamp, formatDuration } from '@hearthshelf/core'
+import { coverHue, formatTimestamp, formatDuration, READ_ALONG_GOLD } from '@hearthshelf/core'
 import type { ABSDeviceInfo, ABSLibraryItem } from '@hearthshelf/core'
 import {
   getState,
@@ -121,6 +121,9 @@ import {
 import { Scrubber } from '@/player/Scrubber'
 import { Marquee } from '@/ui/Marquee'
 import { PlayerCoverCarousel } from '@/player/PlayerCoverCarousel'
+import { getBookInPlayer, setBookInPlayer, subscribeBookInPlayer } from '@/player/bookInPlayer'
+import { PlayerPage } from '@/reader/PlayerPage'
+import { useFollowsAudio } from '@/store/readAlongBooks'
 import { PlayerClubStrip } from '@/player/PlayerClubStrip'
 import { PlayerCoReadersStrip, withMe } from '@/player/PlayerCoReadersStrip'
 import { ReaderProgressRail } from '@/social/ReaderProgress'
@@ -194,6 +197,9 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   const isLocalSource = !!nowPlaying?.url?.startsWith('file://')
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()
+  // A book that can follow its audio can stand in for its cover.
+  const followsAudio = useFollowsAudio(nowPlaying?.itemId)
+  const bookInPlayer = useSyncExternalStore(subscribeBookInPlayer, getBookInPlayer)
   const toast = useToast()
 
   const chaptersRef = useRef<SheetHandle>(null)
@@ -526,6 +532,8 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   // Vertical-only so it never steals the horizontal swipe when the cover is a
   // carousel (activeOffsetY makes it wait for clear vertical motion before
   // claiming the gesture; the FlatList keeps horizontal drags).
+  // The page scrolls, so it gets vertical drags to itself.
+  const showBook = followsAudio && bookInPlayer && !immersive
   const swipe = Gesture.Pan()
     .enabled(!clubComposing)
     .activeOffsetY([-14, 14])
@@ -560,7 +568,7 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   // simultaneously with the cover swipe so the two never cancel each other -
   // over the cover both write the same displacement.
   const reject = Gesture.Pan()
-    .enabled(!reduceMotion && !clubComposing)
+    .enabled(!reduceMotion && !clubComposing && !showBook)
     .activeOffsetY(14)
     .failOffsetY(-14)
     .failOffsetX([-16, 16])
@@ -905,6 +913,7 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
   // last page, which would otherwise strand the deck transport with no deck.
   const browsing =
     !immersive &&
+    !showBook &&
     settings.carouselPlayer &&
     deck.index > 0 &&
     deck.active != null &&
@@ -1188,6 +1197,19 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
                     accessibilityLabel="Zoom the cover"
                   />
                 )}
+                {!immersive && followsAudio && (
+                  <IconButton
+                    name={icons.readAlong}
+                    size={19}
+                    color={READ_ALONG_GOLD}
+                    onPress={() => {
+                      haptics.select()
+                      setBookInPlayer(true)
+                    }}
+                    style={coverVisible ? styles.bookBtn : styles.zoomBtn}
+                    accessibilityLabel="Read along in place of the cover"
+                  />
+                )}
                 {/* While the artwork is held, say what the speed jumped to - the
                     gesture is invisible otherwise. */}
                 {boosting && (
@@ -1271,6 +1293,16 @@ export function PlayerSurface({ embedded = false }: { embedded?: boolean }) {
                   />
                 </>
               ) : null
+            if (showBook) {
+              return (
+                <View style={[styles.coverArea, styles.bookArea]}>
+                  <PlayerPage
+                    itemId={nowPlaying.itemId}
+                    onShowCover={() => setBookInPlayer(false)}
+                  />
+                </View>
+              )
+            }
             return (
               <GestureDetector gesture={swipe}>
                 <View
@@ -2565,6 +2597,18 @@ const makeStyles = (colors: Palette, shadow: ActiveTheme['shadow']) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    bookBtn: {
+      position: 'absolute',
+      top: 54,
+      left: 10,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: 'rgba(20,17,15,0.5)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    bookArea: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
     // Speed readout while the artwork is held down (hold-to-fast-forward).
     boostBadge: {
       position: 'absolute',

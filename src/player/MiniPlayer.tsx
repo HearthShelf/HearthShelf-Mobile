@@ -34,6 +34,7 @@ export function MiniPlayer({
   bottomOffset = 0,
   rightInset = 0,
   floating = false,
+  returnToPlayer = false,
 }: {
   bottomOffset?: number
   /** Extra right padding so the bar clears a bottom-right vertical nav column. */
@@ -41,6 +42,8 @@ export function MiniPlayer({
   /** Rounded floating card (side margins + shadow) instead of the flush docked
    *  bar - used with the floating pill nav. */
   floating?: boolean
+  /** Tapping goes back to the open player instead of opening another. */
+  returnToPlayer?: boolean
 }) {
   const router = useRouter()
   const colors = useColors()
@@ -79,6 +82,7 @@ export function MiniPlayer({
       bottomOffset={bottomOffset}
       rightInset={rightInset}
       floating={floating}
+      returnToPlayer={returnToPlayer}
       progress={progress}
       bookProgress={bookProgress}
       subtitle={subtitle}
@@ -90,6 +94,7 @@ function MiniPlayerBar({
   bottomOffset,
   rightInset,
   floating,
+  returnToPlayer,
   progress,
   bookProgress,
   subtitle,
@@ -97,6 +102,7 @@ function MiniPlayerBar({
   bottomOffset: number
   rightInset: number
   floating: boolean
+  returnToPlayer: boolean
   progress: number
   bookProgress: number
   subtitle: string
@@ -154,7 +160,9 @@ function MiniPlayerBar({
               style={styles.tap}
               accessibilityRole="button"
               accessibilityLabel={`Open player. Now playing ${nowPlaying.title}`}
-              onPress={() => router.push('/player')}
+              onPress={() =>
+                returnToPlayer ? router.dismissTo('/player') : router.push('/player')
+              }
             >
               {/* Round cover inside a round chapter-progress ring. */}
               <View style={styles.ringWrap}>
