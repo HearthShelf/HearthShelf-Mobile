@@ -135,12 +135,24 @@ export async function setSession(session: AbsSession): Promise<void> {
   }
 }
 
+const signedOutListeners = new Set<() => void>()
+
+/** Run when the user signs out. Having no session is not the same thing: every
+ *  cold start begins without one, signed in or not. */
+export function subscribeSignedOut(fn: () => void): () => void {
+  signedOutListeners.add(fn)
+  return () => {
+    signedOutListeners.delete(fn)
+  }
+}
+
 export async function clearSession(): Promise<void> {
   current = null
   // Who you are goes with the session. A stale id would stop "is this me?" guards
   // from recognising the next account signed in on this device.
   clearMeId()
   clearMeType()
+  signedOutListeners.forEach((l) => l())
   try {
     await SecureStore.deleteItemAsync(KEY)
   } catch {

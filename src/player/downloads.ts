@@ -24,7 +24,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import NetInfo from '@react-native-community/netinfo'
 import { Paths, File, Directory } from 'expo-file-system'
 import { createDownloadResumable, type DownloadResumable } from 'expo-file-system/legacy'
-import type { ABSChapter } from '@hearthshelf/core'
+import type { ABSChapter, ABSLibraryItemDetail } from '@hearthshelf/core'
 import {
   ABSRequestError,
   startPlay,
@@ -36,7 +36,7 @@ import {
   getLibrarySeries,
   searchLibrary,
 } from '@/api/abs'
-import { getSession, currentServerId } from '@/api/session'
+import { getSession, currentServerId, subscribeSignedOut } from '@/api/session'
 import { getMeId, subscribeMeId } from '@/api/me'
 import {
   saveCatalogItem,
@@ -47,6 +47,7 @@ import {
 } from './offlineCatalog'
 import { subscribeQueue } from './queue'
 import { partsFor, markPartsFailed } from './parts'
+import { saveEbookWithDownload } from '@/reader/ebookFile'
 import { breadcrumb } from '@/lib/crashLog'
 
 export interface DownloadedTrack {
@@ -99,6 +100,12 @@ export interface DownloadEntry {
    * first account that signs in (see regroup).
    */
   owner?: string
+  /**
+   * The files can be trusted. Absent on copies from builds where two downloads
+   * could write one book at once: a finished one is compared with the server
+   * (repairIfDamaged), an unfinished one starts over instead of resuming.
+   */
+  checked?: boolean
 }
 
 /** The in-flight track of an interrupted download, and how to continue it. */
@@ -169,6 +176,15 @@ let state: DownloadsState = { byId: new Map(), maxBytes: DEFAULT_MAX_BYTES, auto
 const listeners = new Set<() => void>()
 // Live resumables, so a download can be cancelled. Not persisted.
 const active = new Map<string, DownloadResumable>()
+/** The one run allowed to write each book. Two runs for a book write the same
+ *  files at once. Deleting the book drops its run, which then stops itself. */
+const runs = new Map<string, symbol>()
+/** True once the saved index is in memory. Until then "not downloaded" only
+ *  means "not read yet", so nothing may download or save the index. */
+let hydrated = false
+let hydration: Promise<void> | null = null
+/** Auto-downloads asked for before the account's downloads were known. */
+const waiting = new Map<string, AutoDownloadCandidate>()
 let latestContinueListening: AutoDownloadCandidate[] = []
 // The single pending "wait for the queue pull after a reconnect" (see
 // applyAutoDownloadsOnReconnect). Module-level so repeat reconnects replace the
@@ -196,15 +212,36 @@ const LAST_OWNER_KEY = 'hs.downloads.owner.v1'
 function liveOwner(): string | null {
   const session = getSession()
   const me = getMeId()
-  if (!session || !me) return null
-  return `${currentServerId() ?? session.serverUrl}|${me}`
+  const server = currentServerId()
+  if (!session || !me || !server) return null
+  return `${server}|${me}`
 }
 
-/** The account downloads are shown for right now, or null when signed out. */
+/** The account downloads are shown for right now, or null when signed out. An
+ *  offline or still-connecting launch has no session yet and uses the last one. */
 function viewOwner(): string | null {
-  if (!getSession()) return null
   return liveOwner() ?? lastOwner
 }
+
+/** Whether "this book is not downloaded" can be trusted enough to act on. */
+function downloadsKnown(): boolean {
+  return hydrated && liveOwner() !== null
+}
+
+function startWaiting(): void {
+  if (waiting.size === 0 || !downloadsKnown()) return
+  const items = [...waiting.values()]
+  waiting.clear()
+  for (const i of items) autoDownload(i.itemId, i.title, i.author)
+}
+
+/** Books lined up for one account must not download into the next one. */
+function forgetCandidates(): void {
+  waiting.clear()
+  latestContinueListening = []
+}
+
+let wasLive = false
 
 /** Re-split every entry into shown (this account's) and hidden. */
 function regroup(): void {
@@ -213,10 +250,8 @@ function regroup(): void {
     lastOwner = live
     void AsyncStorage.setItem(LAST_OWNER_KEY, live).catch(() => {})
   }
-  if (!getSession() && lastOwner) {
-    lastOwner = null
-    void AsyncStorage.removeItem(LAST_OWNER_KEY).catch(() => {})
-  }
+  if (!live && wasLive) forgetCandidates()
+  wasLive = live !== null
   const owner = viewOwner()
   const shown = new Map<string, DownloadEntry>()
   const away = new Map<string, DownloadEntry>()
@@ -225,12 +260,21 @@ function regroup(): void {
     for (const [id, e0] of map) {
       let e = e0
       // Untagged entries predate owners; the first live account claims them.
-      if (!e.owner && live) {
+      // An owner naming the server by address is this account from before its
+      // server id was known.
+      const byAddress = e.owner?.startsWith('http') && e.owner.endsWith(`|${getMeId()}`)
+      if (live && (!e.owner || byAddress)) {
         e = { ...e, owner: live }
         claimed = true
       }
-      if (e.owner && e.owner !== owner) away.set(id, e)
-      else shown.set(id, e)
+      if (e.owner && e.owner !== owner) {
+        away.set(id, e)
+        continue
+      }
+      // Two records of one book: keep the one being written, else a finished one.
+      const other = shown.get(id)
+      if (other && (runs.has(id) || other.status === 'done')) continue
+      shown.set(id, e)
     }
   }
   const changed =
@@ -241,10 +285,20 @@ function regroup(): void {
   setCatalogHidden((id) => hidden.has(id) && !shown.has(id))
   if (changed) emit({ byId: shown })
   if (claimed) persist()
+  startWaiting()
 }
 subscribeMeId(regroup)
+subscribeSignedOut(() => {
+  forgetCandidates()
+  lastOwner = null
+  void AsyncStorage.removeItem(LAST_OWNER_KEY).catch(() => {})
+  regroup()
+})
 
 function persist(): void {
+  // Saving before the index was read would replace it with an empty one, and
+  // the next launch would then delete every folder as an orphan.
+  if (!hydrated) return
   const payload = {
     // Cap schema marker: v2 payloads mean maxBytes 0 = downloads off and -1 =
     // unlimited. Absent marker = legacy payload where 0 meant unlimited.
@@ -314,17 +368,34 @@ export function offlinePlayBlockedMessage(itemId?: string): string {
     : "You're offline - only downloaded books can play"
 }
 
-/** Load persisted downloads on app start. */
-export async function hydrateDownloads(): Promise<void> {
+/** Load persisted downloads on app start. Runs once; later calls wait for it. */
+export function hydrateDownloads(): Promise<void> {
+  hydration ??= readDownloads()
+  return hydration
+}
+
+async function readDownloads(): Promise<void> {
   try {
     lastOwner = (await AsyncStorage.getItem(LAST_OWNER_KEY)) || lastOwner
     const raw = await AsyncStorage.getItem(STORE_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw) as {
+    if (!raw) {
+      hydrated = true
+      regroup()
+      return
+    }
+    let parsed: {
       capV?: number
       maxBytes?: number
       auto?: Partial<AutoDownloadPrefs>
       items?: DownloadEntry[]
+    }
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // Unreadable for good: start empty. Any other failure leaves the index
+      // alone so the next launch can read it.
+      hydrated = true
+      return
     }
     const byId = new Map<string, DownloadEntry>()
     // Heal absolute file:// URIs against the current document dir. On iOS the
@@ -364,6 +435,7 @@ export async function hydrateDownloads(): Promise<void> {
       maxBytes,
       auto: { ...DEFAULT_AUTO, ...(parsed.auto ?? {}) },
     })
+    hydrated = true
     // Rewrite the index with healed URIs so later saves don't reintroduce the
     // stale container path.
     if (healed) persist()
@@ -388,7 +460,7 @@ export async function hydrateDownloads(): Promise<void> {
       })),
     )
   } catch {
-    // start empty on a bad payload
+    // Not loaded this launch; nothing downloads or saves over it.
   }
 }
 
@@ -556,9 +628,17 @@ function extFor(mimeType: string, contentUrl: string): string {
  * downloaded or in flight is a no-op.
  */
 export async function downloadItem(itemId: string, title: string, author: string): Promise<void> {
-  if (state.maxBytes === 0) return
+  await hydrateDownloads()
+  if (!hydrated || state.maxBytes === 0) return
+  if (runs.has(itemId)) return
   const existing = state.byId.get(itemId)
   if (existing && (existing.status === 'done' || existing.status === 'downloading')) return
+  const run = Symbol(itemId)
+  runs.set(itemId, run)
+  const mine = (): boolean => runs.get(itemId) === run
+  const stopIfCancelled = (): void => {
+    if (!mine()) throw new Error('download_cancelled')
+  }
 
   // Resume point from an interrupted run, if any: the tracks that finished and
   // the one that was in flight. Retrying a failed download continues from here.
@@ -577,6 +657,8 @@ export async function downloadItem(itemId: string, title: string, author: string
     chapters: existing?.chapters ?? [],
     tracks: priorTracks,
     partial: priorPartial,
+    layout: existing?.layout,
+    checked: existing?.checked,
   })
 
   let sessionId: string | null = null
@@ -591,6 +673,7 @@ export async function downloadItem(itemId: string, title: string, author: string
     sessionId = session.id
     sessionResumeTime = Math.max(0, session.currentTime ?? 0)
     sessionDuration = session.duration
+    stopIfCancelled()
     const dir = itemDir(itemId)
     if (!dir.exists) dir.create({ intermediates: true })
 
@@ -599,6 +682,7 @@ export async function downloadItem(itemId: string, title: string, author: string
     // (its sample table outgrows the heap, HS-MOBILEAPP-44), so the parts are
     // the only copy worth having. Everything else keeps the book's own files.
     const parts = await partsFor(itemId)
+    stopIfCancelled()
     const layout: DownloadEntry['layout'] = parts ? 'parts' : undefined
     const audioTracks: DownloadSource[] = parts
       ? parts.map((p) => ({
@@ -617,8 +701,12 @@ export async function downloadItem(itemId: string, title: string, author: string
         }))
     // A resume point left by the OTHER layout (the server started or stopped
     // offering parts since) names different files, so it cannot be continued.
-    // Start clean rather than mix the two.
-    if (existing && existing.layout !== layout && (priorTracks.length > 0 || priorPartial)) {
+    // Start clean rather than mix the two. Same for one that cannot be trusted.
+    if (
+      existing &&
+      (existing.layout !== layout || !existing.checked) &&
+      (priorTracks.length > 0 || priorPartial)
+    ) {
       for (const f of [...priorTracks.map((t) => t.uri), priorPartial?.uri]) {
         if (!f) continue
         try {
@@ -643,6 +731,7 @@ export async function downloadItem(itemId: string, title: string, author: string
       tracks: priorTracks,
       partial: priorPartial,
       layout,
+      checked: true,
     })
 
     const totalDuration = Math.max(1, session.duration)
@@ -694,7 +783,7 @@ export async function downloadItem(itemId: string, title: string, author: string
         totalBytesExpectedToWrite: number
       }): void => {
         const now = Date.now()
-        if (now - lastEmit < PROGRESS_EMIT_MS) return
+        if (!mine() || now - lastEmit < PROGRESS_EMIT_MS) return
         lastEmit = now
         const trackFrac =
           p.totalBytesExpectedToWrite > 0 ? p.totalBytesWritten / p.totalBytesExpectedToWrite : 0
@@ -718,6 +807,7 @@ export async function downloadItem(itemId: string, title: string, author: string
           if (e instanceof PartUnavailableError) markPartsFailed(itemId)
           throw e
         }
+        stopIfCancelled()
       }
 
       const resumable = createDownloadResumable(
@@ -746,8 +836,9 @@ export async function downloadItem(itemId: string, title: string, author: string
       persist()
 
       const result = resumeData ? await resumable.resumeAsync() : await resumable.downloadAsync()
-      active.delete(itemId)
-      if (!result) throw new Error('download_cancelled')
+      if (active.get(itemId) === resumable) active.delete(itemId)
+      stopIfCancelled()
+      if (!result) throw new Error('download_stopped')
       // An error page saved as audio would pass for a finished track and then
       // fail to play; count it as a failed download instead.
       if (result.status >= 400) {
@@ -782,6 +873,7 @@ export async function downloadItem(itemId: string, title: string, author: string
     } catch {
       // no cover offline; the player falls back to the typeset cover
     }
+    stopIfCancelled()
 
     patch(itemId, {
       status: 'done',
@@ -794,6 +886,7 @@ export async function downloadItem(itemId: string, title: string, author: string
       layout,
     })
     persist()
+    runs.delete(itemId)
     breadcrumb(
       'downloads',
       `download ${itemId.slice(0, 8)} done (${Math.round(cumulativeBytes / 1e6)} MB)`,
@@ -811,6 +904,7 @@ export async function downloadItem(itemId: string, title: string, author: string
     try {
       const detail = await getItemDetail(itemId)
       await saveCatalogItem(detail, sessionDuration)
+      void saveEbookWithDownload(detail)
       // If it's part of a series, also capture the WHOLE series' metadata (not
       // audio) so the series page shows the full reading order offline - the
       // undownloaded siblings appear as greyed "not downloaded" skeletons.
@@ -824,12 +918,11 @@ export async function downloadItem(itemId: string, title: string, author: string
       // Rich offline browse for this item is degraded, but playback is intact.
     }
   } catch (e) {
-    const resumable = active.get(itemId)
-    active.delete(itemId)
     const msg = (e as Error).message
-    if (msg === 'download_cancelled') {
-      // cancel() already removed the entry + files
-    } else {
+    // Not ours any more: the delete that took it already removed entry + files.
+    if (mine()) {
+      const resumable = active.get(itemId)
+      active.delete(itemId)
       breadcrumb('downloads', `download ${itemId.slice(0, 8)} failed: ${msg}`)
       // Capture a fresh resume token where we can. On a network drop the
       // resumable is still live, and pauseAsync() yields the exact byte offset
@@ -872,6 +965,7 @@ export async function downloadItem(itemId: string, title: string, author: string
       }
     }
   } finally {
+    if (mine()) runs.delete(itemId)
     if (sessionId) {
       try {
         await closeSession(sessionId, {
@@ -888,15 +982,6 @@ export async function downloadItem(itemId: string, title: string, author: string
 
 /** Cancel an in-flight download and remove its partial files. */
 export async function cancelDownload(itemId: string): Promise<void> {
-  const resumable = active.get(itemId)
-  if (resumable) {
-    try {
-      await resumable.cancelAsync()
-    } catch {
-      // ignore
-    }
-    active.delete(itemId)
-  }
   await deleteDownload(itemId)
 }
 
@@ -1002,6 +1087,19 @@ export async function redownloadItem(itemId: string): Promise<RedownloadResult> 
 
 /** Delete a downloaded (or partially downloaded) book and free its space. */
 export async function deleteDownload(itemId: string): Promise<void> {
+  // Stop a download in flight first, so it cannot write into the folder or
+  // bring the entry back.
+  runs.delete(itemId)
+  waiting.delete(itemId)
+  const loading = active.get(itemId)
+  if (loading) {
+    active.delete(itemId)
+    try {
+      await loading.cancelAsync()
+    } catch {
+      // the delete below wins either way
+    }
+  }
   // A move to parts in flight for this book is writing into the folder about to
   // go; stop it first so it does not recreate files or swap in a dead entry.
   const moving = migrationActive.get(itemId)
@@ -1312,6 +1410,8 @@ export async function refreshDownloadMetadata(itemId: string): Promise<boolean> 
     return false
   }
   setGoneFromServer(itemId, Boolean(detail.isMissing || detail.isInvalid))
+  if (await repairIfDamaged(itemId, detail)) return true
+  void saveEbookWithDownload(detail)
 
   const meta = detail.media?.metadata
   if (!meta) return false
@@ -1348,6 +1448,88 @@ export async function refreshDownloadMetadata(itemId: string): Promise<boolean> 
   return changed
 }
 
+/** How far a file's size may be from the server's before it counts as damaged.
+ *  Editing a file's tags on the server moves its size a little. */
+const SIZE_TOLERANCE = 0.01
+/** Set when a damaged copy was left alone because it is playing right now. */
+let repairWaiting = false
+
+/** Sizes the server has for this copy's files by track index; empty if unknown. */
+async function serverFileSizes(
+  entry: DownloadEntry,
+  detail: ABSLibraryItemDetail,
+): Promise<Map<number, number>> {
+  const sizes = new Map<number, number>()
+  if (entry.layout !== 'parts') {
+    for (const t of entry.tracks) {
+      const file = detail.media?.audioFiles?.find((f) => f.index === t.index)
+      // A different length is a replaced file, not a damaged copy of this one.
+      if (file?.metadata?.size && Math.abs(file.duration - t.duration) < 1) {
+        sizes.set(t.index, file.metadata.size)
+      }
+    }
+    return sizes
+  }
+  for (const p of (await partsFor(entry.itemId)) ?? []) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 60_000)
+    try {
+      const res = await fetch(mediaUrl(p.url), { method: 'HEAD', signal: controller.signal })
+      const size = Number(res.headers.get('Content-Length'))
+      if (res.ok && size > 0) sizes.set(p.index, size)
+    } catch {
+      // Unknown size: that part is taken as it is.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return sizes
+}
+
+/**
+ * Download a finished book again when its files are not the size the server says.
+ *
+ * Builds before `checked` could download a book over its own finished copy. If
+ * the app closed partway, the book still counts as downloaded but its file is
+ * cut short. Each copy from such a build is compared once.
+ *
+ * @returns true when the copy was thrown away and a new download started.
+ */
+async function repairIfDamaged(itemId: string, detail: ABSLibraryItemDetail): Promise<boolean> {
+  const entry = state.byId.get(itemId)
+  if (!entry || entry.checked || entry.status !== 'done' || runs.has(itemId)) return false
+  if (detail.isMissing || detail.isInvalid || migrationActive.has(itemId)) return false
+  const sizes = await serverFileSizes(entry, detail)
+  let damaged = false
+  try {
+    damaged = entry.tracks.some((t) => {
+      const want = sizes.get(t.index)
+      if (!want) return false
+      return Math.abs((new File(t.uri).size ?? 0) - want) > want * SIZE_TOLERANCE
+    })
+  } catch {
+    return false
+  }
+  if (state.byId.get(itemId) !== entry) return false
+  if (!damaged) {
+    if (sizes.size === entry.tracks.length) {
+      patch(itemId, { checked: true })
+      persist()
+    }
+    return false
+  }
+  const { getState } = await import('./store')
+  const player = getState()
+  if (player.nowPlaying?.itemId === itemId && (player.isPlaying || player.carActive)) {
+    repairWaiting = true
+    return false
+  }
+  breadcrumb('downloads', `${itemId.slice(0, 8)} is not whole on this phone; downloading again`)
+  await deleteDownload(itemId)
+  void downloadItem(itemId, entry.title, entry.author)
+  return true
+}
+
 /** How long to wait before the startup metadata sweep begins. */
 const METADATA_SWEEP_DELAY_MS = 20_000
 /** Random extra delay on top, so many devices don't all sweep at once. */
@@ -1357,7 +1539,8 @@ const METADATA_SWEEP_GAP_MS = 1_500
 /** Don't re-sweep more often than this (ms). */
 const METADATA_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000
 
-const SWEEP_KEY = 'hs.downloads.metaSweptAt.v1'
+// v2: run once right away on the build that checks for damaged copies.
+const SWEEP_KEY = 'hs.downloads.metaSweptAt.v2'
 
 let sweepTimer: ReturnType<typeof setTimeout> | null = null
 let sweeping = false
@@ -1417,6 +1600,7 @@ async function runMetadataSweep(force = false): Promise<void> {
     if (ids.length === 0) return
 
     let changed = 0
+    repairWaiting = false
     for (const id of ids) {
       // The entry can disappear mid-sweep (deleted from the UI); refresh no-ops.
       if (await refreshDownloadMetadata(id)) changed += 1
@@ -1424,7 +1608,7 @@ async function runMetadataSweep(force = false): Promise<void> {
       // forced sweep is the user waiting on a spinner, so it runs flat out.
       if (!force) await new Promise((r) => setTimeout(r, METADATA_SWEEP_GAP_MS))
     }
-    await AsyncStorage.setItem(SWEEP_KEY, String(Date.now()))
+    if (!repairWaiting) await AsyncStorage.setItem(SWEEP_KEY, String(Date.now()))
     if (changed > 0) breadcrumb('downloads', `metadata sweep updated ${changed}/${ids.length}`)
   } catch {
     // Best-effort: a failed sweep just means the next launch tries again.
@@ -1523,6 +1707,11 @@ export function setAutoPrefs(patch: Partial<AutoDownloadPrefs>): void {
 /** Kick off a download only if the item isn't already downloaded/in flight and
  *  the size cap (if any) isn't already exceeded. Silent - for auto-download. */
 export function autoDownload(itemId: string, title: string, author: string): void {
+  if (!downloadsKnown()) {
+    waiting.set(itemId, { itemId, title, author })
+    return
+  }
+  if (runs.has(itemId)) return
   const cur = state.byId.get(itemId)
   if (cur && (cur.status === 'done' || cur.status === 'downloading' || cur.status === 'queued'))
     return
