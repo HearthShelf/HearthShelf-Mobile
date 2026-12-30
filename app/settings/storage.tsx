@@ -190,7 +190,6 @@ export default function StorageScreen() {
           title="Next in queue"
           desc="Download this many upcoming books ahead of you."
           stacked
-          last
         >
           <ChipRow
             value={auto.queueAhead}
@@ -198,6 +197,14 @@ export default function StorageScreen() {
             onChange={(v) => setAutoPrefs({ queueAhead: v })}
           />
         </SettingsRow>
+        <SettingsRow
+          title="Include the ebook"
+          desc="Save a book's ebook (EPUB) with its audio, so you can read along offline. Turning this off keeps the ones already saved."
+          control={
+            <SettingsToggle on={auto.ebooks} onChange={(v) => setAutoPrefs({ ebooks: v })} />
+          }
+          last
+        />
       </SettingsGroup>
 
       <SettingsLabel>Storage</SettingsLabel>

@@ -78,22 +78,31 @@ async function downloadEbook(url: string, token: string, fileUri: string): Promi
   }
 }
 
+/** Books being saved now: two runs would write one file at once. */
+const saving = new Set<string>()
+
 const downloadedEbookUri = (itemId: string) => `${downloadFolderUri(itemId)}book.epub`
 
 /**
  * Keep a downloaded audiobook's EPUB and read-along timings with it, so the page
  * opens with no connection. Fetches the EPUB only when it is new or changed on
- * the server. Best-effort: the next metadata sweep tries again.
+ * the server. With `wanted` false it only keeps an already saved one current.
+ * Best-effort: the next metadata sweep tries again.
  */
-export async function saveEbookWithDownload(detail: ABSLibraryItemDetail): Promise<void> {
+export async function saveEbookWithDownload(
+  detail: ABSLibraryItemDetail,
+  wanted: boolean,
+): Promise<void> {
   const session = getSession()
   const book = detail.media?.ebookFile
-  if (!session || book?.ebookFormat?.toLowerCase() !== 'epub') return
+  if (!session || book?.ebookFormat?.toLowerCase() !== 'epub' || saving.has(detail.id)) return
+  saving.add(detail.id)
   try {
     const folder = await getInfoAsync(downloadFolderUri(detail.id))
     if (!folder.exists) return
     const fileUri = downloadedEbookUri(detail.id)
     const have = await getInfoAsync(fileUri)
+    if (!have.exists && !wanted) return
     const size = book.metadata?.size
     if (!have.exists || (size && have.size !== size)) {
       await downloadEbook(
@@ -105,6 +114,8 @@ export async function saveEbookWithDownload(detail: ABSLibraryItemDetail): Promi
     await getReadAlong(detail.id)
   } catch {
     // The page still opens online.
+  } finally {
+    saving.delete(detail.id)
   }
 }
 

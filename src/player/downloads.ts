@@ -137,6 +137,8 @@ export interface AutoDownloadPrefs {
   queueAhead: number
   /** Auto-download everything in Continue Listening. */
   continueListening: boolean
+  /** Save a book's EPUB with its audio, for reading along offline. */
+  ebooks: boolean
 }
 
 export interface AutoDownloadCandidate {
@@ -176,7 +178,12 @@ const PROGRESS_EMIT_MS = 250
 
 const STORE_KEY = 'hs.downloads.v1'
 const DEFAULT_MAX_BYTES = UNLIMITED_BYTES
-const DEFAULT_AUTO: AutoDownloadPrefs = { onStart: false, queueAhead: 0, continueListening: true }
+const DEFAULT_AUTO: AutoDownloadPrefs = {
+  onStart: false,
+  queueAhead: 0,
+  continueListening: true,
+  ebooks: true,
+}
 
 let state: DownloadsState = { byId: new Map(), maxBytes: DEFAULT_MAX_BYTES, auto: DEFAULT_AUTO }
 const listeners = new Set<() => void>()
@@ -938,7 +945,7 @@ export async function downloadItem(itemId: string, title: string, author: string
     try {
       const detail = await getItemDetail(itemId)
       await saveCatalogItem(detail, sessionDuration)
-      void saveEbookWithDownload(detail)
+      void saveEbookWithDownload(detail, state.auto.ebooks)
       // If it's part of a series, also capture the WHOLE series' metadata (not
       // audio) so the series page shows the full reading order offline - the
       // undownloaded siblings appear as greyed "not downloaded" skeletons.
@@ -1446,7 +1453,7 @@ export async function refreshDownloadMetadata(itemId: string): Promise<boolean> 
   }
   setGoneFromServer(itemId, Boolean(detail.isMissing || detail.isInvalid))
   if (await repairIfDamaged(itemId, detail)) return true
-  void saveEbookWithDownload(detail)
+  void saveEbookWithDownload(detail, state.auto.ebooks)
 
   const meta = detail.media?.metadata
   if (!meta) return false
@@ -1812,11 +1819,25 @@ export function setMaxBytes(maxBytes: number): void {
 }
 
 export function setAutoPrefs(patch: Partial<AutoDownloadPrefs>): void {
-  const wasContinueListening = state.auto.continueListening
+  const { continueListening: wasContinueListening, ebooks: hadEbooks } = state.auto
   emit({ auto: { ...state.auto, ...patch } })
   persist()
   if (!wasContinueListening && state.auto.continueListening) {
     applyAutoDownloads({ continueListening: latestContinueListening })
+  }
+  if (!hadEbooks && state.auto.ebooks) void saveMissingEbooks()
+}
+
+/** Fetch the EPUBs of books downloaded while that was turned off. */
+async function saveMissingEbooks(): Promise<void> {
+  const ids = [...state.byId.values()].filter((e) => e.status === 'done').map((e) => e.itemId)
+  for (const id of ids) {
+    if (!state.auto.ebooks || !getSession() || isOfflineMode()) return
+    try {
+      await saveEbookWithDownload(await getItemDetail(id), true)
+    } catch {
+      // The next metadata sweep tries again.
+    }
   }
 }
 
