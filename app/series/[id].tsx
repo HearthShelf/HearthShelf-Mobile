@@ -582,6 +582,7 @@ export default function SeriesDetailScreen() {
               />
             ) : (
               <BookRow
+                fromLocal={fromLocal}
                 key={row.book.id}
                 book={row.book}
                 num={seriesSeqLabel(row.book) || String(i + 1)}
@@ -699,6 +700,7 @@ function SegmentTrack({
 
 function BookRow({
   book,
+  fromLocal,
   num,
   progress,
   selecting,
@@ -709,6 +711,8 @@ function BookRow({
   onPlay,
 }: {
   book: ABSLibraryItem
+  /** The page was built from this device, not the server. */
+  fromLocal: boolean
   // The book's series number ("4", "10.5", "1-3.5"), or its list position.
   num: string
   progress: ABSMediaProgress | null
@@ -728,8 +732,11 @@ function BookRow({
   const narrator = itemNarrator(book)
   // A skeleton sibling in an offline series: metadata only, not on this device.
   const notDownloaded = book.isMissing === true
+  // The same flag from the server means the book's files are gone there.
   const sub = notDownloaded
-    ? [narrator, 'Not downloaded'].filter(Boolean).join(' · ')
+    ? [narrator, fromLocal ? 'Not downloaded' : 'Missing from your server']
+        .filter(Boolean)
+        .join(' · ')
     : [narrator, hours > 0 && `${hours}h`].filter(Boolean).join(' · ')
 
   return (

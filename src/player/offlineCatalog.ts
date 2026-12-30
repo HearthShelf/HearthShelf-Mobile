@@ -306,6 +306,14 @@ export async function saveSeriesSkeleton(
   seriesName: string,
   books: ABSLibraryItem[],
 ): Promise<void> {
+  // Drop siblings the server no longer lists, or the series shows a replaced
+  // book twice offline.
+  const listed = new Set(books.map((b) => b.id))
+  for (const c of state.byId.values()) {
+    if (c.presence === 'skeleton' && c.series[0]?.id === seriesId && !listed.has(c.id)) {
+      await removeCatalogItem(c.id)
+    }
+  }
   await upsertRows(books.map((b) => skeletonFromMinified(b, seriesId, seriesName)))
 }
 
