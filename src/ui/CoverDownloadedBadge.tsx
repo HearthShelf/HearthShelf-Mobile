@@ -28,6 +28,7 @@ function badgeState(itemId: string): BadgeState {
   const e = getDownloadsState().byId.get(itemId)
   if (!e) return null
   if (e.goneFromServer && (e.status === 'done' || e.status === 'failed')) return 'gone'
+  if (e.status === 'done' && e.damaged) return 'failed'
   if (e.status === 'done' || e.status === 'failed') return e.status
   return null
 }

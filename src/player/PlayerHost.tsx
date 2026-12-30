@@ -48,10 +48,13 @@ import {
   reportPlaybackLost,
 } from './carHandbackReport'
 import { coverUrl } from '@/api/abs'
+import { getSession } from '@/api/session'
+import { isOfflineMode } from './syncState'
 import { addBookmarkPending } from './pendingBookmarks'
 import {
   localCoverFor,
   localSourceFor,
+  flagDamagedDownload,
   isOversizedDownload,
   isDownloadIncomplete,
   offlinePlayBlockedMessage,
@@ -109,6 +112,34 @@ const Native = NativeModules.HearthShelfAuto as HSPlayer | undefined
  *  re-buffered from scratch, so this is deliberately generous - a false "did not
  *  recover" would be worse than a late report. */
 const RECLAIM_CONFIRM_MS = 6000
+
+/** Native error codes that mean the file itself is cut short or garbled, so
+ *  reloading it fails the same way every time. */
+const BAD_FILE_ERROR = /READ_POSITION_OUT_OF_RANGE|PARSING_(CONTAINER|MANIFEST)/
+
+/**
+ * The downloaded copy that is loaded cannot be read: replace it, and keep the
+ * listener going by streaming. Returns false when a download is not what is
+ * loaded. Offline there is nothing to stream, so it stops and says why.
+ */
+function abandonBadDownload(detail: string): boolean {
+  const s = getState()
+  const np = s.nowPlaying
+  if (!np || s.carActive || !np.url.startsWith('file://')) return false
+  breadcrumb('player', `download of ${np.itemId.slice(0, 8)} cannot be read (${detail})`)
+  flagDamagedDownload(np.itemId)
+  if (isOfflineMode() || !getSession()) {
+    setPlaying(false)
+    showToast(offlinePlayBlockedMessage(np.itemId))
+    return true
+  }
+  showToast('That download is damaged. Streaming while it downloads again.')
+  void playItemById(np.itemId, s.isPlaying, { resumeAt: s.position }).catch(() => {
+    setPlaying(false)
+    showToast('Playback stopped. Tap play to start again.')
+  })
+  return true
+}
 
 /** How long a reclaim recovery is allowed to keep retrying before we stop
  *  re-arming it. See the RECLAIM_MAX_ATTEMPTS comment. */
@@ -445,6 +476,13 @@ export function PlayerHost() {
         preferLocal: true,
       }).catch(() => {})
       return
+    }
+    if (reclaimAttempts.current > RECLAIM_MAX_ATTEMPTS && cause === 'native') {
+      if (abandonBadDownload(detail ?? 'keeps failing')) {
+        reclaimAttempts.current = 0
+        lastPlaying.current = false
+        return
+      }
     }
     if (reclaimAttempts.current > RECLAIM_MAX_ATTEMPTS) {
       // Stand down rather than re-arm into the same bounce. Drop the playing
@@ -796,6 +834,12 @@ export function PlayerHost() {
               }
             })()
             return
+          }
+          if (BAD_FILE_ERROR.test(e?.errorCodeName ?? '')) {
+            const wasPlaying = lastPlaying.current
+            lastPlaying.current = false
+            if (abandonBadDownload(e?.errorCodeName ?? '')) return
+            lastPlaying.current = wasPlaying
           }
           // Pass native's own classification through. Everything that is not a
           // local file lands here - a released service, an emptied player, a

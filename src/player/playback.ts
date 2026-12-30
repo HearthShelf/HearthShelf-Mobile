@@ -49,6 +49,8 @@ import {
 import { rememberItemLibrary } from './librarySpeed'
 import {
   localSourceFor,
+  downloadLooksWhole,
+  flagDamagedDownload,
   applyAutoDownloads,
   refreshDownloadMetadata,
   isOversizedDownload,
@@ -481,7 +483,7 @@ export async function playItemById(
   await progressHydrated()
   hydratePhase.end()
 
-  const local = localSourceFor(itemId)
+  let local = localSourceFor(itemId)
   // A download that is one huge MP4 file cannot be opened by the player (its
   // sample table outgrows the heap, HS-MOBILEAPP-44). While a server can offer
   // the book as parts, those win over the file; the file is kept for offline,
@@ -559,6 +561,13 @@ export async function playItemById(
       return
     }
     throw e
+  }
+  // A copy that is cut short fails partway or refuses to start. Stream this
+  // listen instead; a new copy downloads meanwhile.
+  if (local && !downloadLooksWhole(itemId, session.audioTracks)) {
+    flagDamagedDownload(itemId)
+    local = null
+    parts = await partsFor(itemId)
   }
 
   const source: 'local file' | 'parts' | 'stream' =

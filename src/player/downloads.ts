@@ -46,6 +46,7 @@ import {
   setCatalogHidden,
 } from './offlineCatalog'
 import { subscribeQueue } from './queue'
+import { isOfflineMode } from './syncState'
 import { partsFor, markPartsFailed } from './parts'
 import { saveEbookWithDownload } from '@/reader/ebookFile'
 import { breadcrumb } from '@/lib/crashLog'
@@ -55,6 +56,8 @@ export interface DownloadedTrack {
   uri: string
   startOffset: number
   duration: number
+  /** Bytes the finished file had. A file of any other size is damaged. */
+  size?: number
 }
 
 export type DownloadStatus = 'queued' | 'downloading' | 'done' | 'failed'
@@ -106,6 +109,9 @@ export interface DownloadEntry {
    * (repairIfDamaged), an unfinished one starts over instead of resuming.
    */
   checked?: boolean
+  /** Found cut short or unreadable. Streams while online, and is downloaded again
+   *  as soon as the server answers (checkDownloads). */
+  damaged?: boolean
 }
 
 /** The in-flight track of an interrupted download, and how to continue it. */
@@ -185,6 +191,9 @@ let hydrated = false
 let hydration: Promise<void> | null = null
 /** Auto-downloads asked for before the account's downloads were known. */
 const waiting = new Map<string, AutoDownloadCandidate>()
+/** Copies the player could not read this run. They stream until replaced, even if
+ *  their size turns out to be right. */
+const unreadable = new Set<string>()
 let latestContinueListening: AutoDownloadCandidate[] = []
 // The single pending "wait for the queue pull after a reconnect" (see
 // applyAutoDownloadsOnReconnect). Module-level so repeat reconnects replace the
@@ -363,6 +372,9 @@ function setGoneFromServer(itemId: string, gone: boolean): void {
 
 /** The toast for a book that could not start offline, naming an unfinished download. */
 export function offlinePlayBlockedMessage(itemId?: string): string {
+  if (itemId && state.byId.get(itemId)?.damaged) {
+    return 'This download is damaged - reconnect and it will be downloaded again'
+  }
   return itemId && isDownloadIncomplete(itemId)
     ? "This download didn't finish - reconnect to finish it"
     : "You're offline - only downloaded books can play"
@@ -613,6 +625,16 @@ export function isOversizedDownload(e: DownloadEntry): boolean {
   return seconds * AAC_FRAMES_PER_SEC > OVERSIZED_FRAMES
 }
 
+/** The whole file's size as the server reported it with the transfer, or 0. */
+function fullSize(result: { status: number; headers: Record<string, string> }): number {
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(result.headers ?? {})) headers[k.toLowerCase()] = v
+  if (headers['content-encoding']) return 0
+  if (result.status === 206)
+    return Number(/\/(\d+)$/.exec(headers['content-range'] ?? '')?.[1]) || 0
+  return Number(headers['content-length']) || 0
+}
+
 function extFor(mimeType: string, contentUrl: string): string {
   if (mimeType.includes('mp4') || mimeType.includes('m4b') || mimeType.includes('m4a')) return 'm4a'
   if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'mp3'
@@ -850,12 +872,24 @@ export async function downloadItem(itemId: string, title: string, author: string
         throw new Error(`download_http_${result.status}`)
       }
       const info = dest.exists ? (dest.size ?? 0) : 0
+      const want = fullSize(result)
+      if (want && info !== want) {
+        // Not a resume point either: the bytes on disk are not a clean start.
+        try {
+          if (dest.exists) dest.delete()
+        } catch {
+          // the retry overwrites it
+        }
+        patch(itemId, { partial: undefined })
+        throw new Error(`download_size ${info} of ${want}`)
+      }
       cumulativeBytes += info
       downloaded.push({
         index: track.index,
         uri: dest.uri,
         startOffset: track.startOffset,
         duration: track.duration,
+        size: info,
       })
       // This track is whole now: fold it into tracks and drop the resume point,
       // then checkpoint. A kill after this resumes at the NEXT track.
@@ -1091,6 +1125,7 @@ export async function deleteDownload(itemId: string): Promise<void> {
   // bring the entry back.
   runs.delete(itemId)
   waiting.delete(itemId)
+  unreadable.delete(itemId)
   const loading = active.get(itemId)
   if (loading) {
     active.delete(itemId)
@@ -1486,6 +1521,80 @@ async function serverFileSizes(
   return sizes
 }
 
+/** Whether any file is not the size it should be: the size it had when it
+ *  finished, or for older copies the server's. */
+function hasWrongSize(entry: DownloadEntry, sizes: ReadonlyMap<number, number>): boolean {
+  try {
+    return entry.tracks.some((t) => {
+      const have = new File(t.uri).size ?? 0
+      if (t.size) return have !== t.size
+      const want = entry.checked ? 0 : (sizes.get(t.index) ?? 0)
+      return want > 0 && Math.abs(have - want) > want * SIZE_TOLERANCE
+    })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a download can be played, judged by its file sizes. `tracks` is the
+ * play session's list, which already carries the server's sizes, so asking at
+ * play time costs no request.
+ */
+export function downloadLooksWhole(
+  itemId: string,
+  tracks: { index: number; duration: number; metadata?: { size?: number } | null }[] = [],
+): boolean {
+  const entry = state.byId.get(itemId)
+  if (!entry || entry.status !== 'done') return true
+  const sizes = new Map<number, number>()
+  if (entry.layout !== 'parts') {
+    for (const t of entry.tracks) {
+      const server = tracks.find((s) => s.index === t.index)
+      const size = server?.metadata?.size
+      if (server && size && Math.abs(server.duration - t.duration) < 1) sizes.set(t.index, size)
+    }
+  }
+  return !hasWrongSize(entry, sizes)
+}
+
+/**
+ * A download turned out to be cut short, or the player could not read it. From
+ * here it streams while online, and a new copy replaces it on its own: now if
+ * the server answers, else on the next connect.
+ */
+export function flagDamagedDownload(itemId: string): void {
+  const entry = state.byId.get(itemId)
+  if (!entry || entry.status !== 'done' || unreadable.has(itemId)) return
+  breadcrumb('downloads', `download ${itemId.slice(0, 8)} is damaged; replacing it`)
+  unreadable.add(itemId)
+  patch(itemId, { damaged: true })
+  persist()
+  if (getSession() && !isOfflineMode()) void refreshDownloadMetadata(itemId)
+}
+
+let checking = false
+
+/** Check every copy that is flagged or was never checked, one at a time. Runs on
+ *  each connect; costs nothing once all copies are known to be whole. */
+export async function checkDownloads(): Promise<void> {
+  if (checking) return
+  checking = true
+  try {
+    const ids = [...state.byId.values()]
+      .filter((e) => e.status === 'done' && (e.damaged || !e.checked))
+      .map((e) => e.itemId)
+    for (const id of ids) {
+      if (!getSession() || isOfflineMode()) return
+      await refreshDownloadMetadata(id)
+    }
+  } catch {
+    // The next connect tries again.
+  } finally {
+    checking = false
+  }
+}
+
 /**
  * Download a finished book again when its files are not the size the server says.
  *
@@ -1497,33 +1606,40 @@ async function serverFileSizes(
  */
 async function repairIfDamaged(itemId: string, detail: ABSLibraryItemDetail): Promise<boolean> {
   const entry = state.byId.get(itemId)
-  if (!entry || entry.checked || entry.status !== 'done' || runs.has(itemId)) return false
+  if (!entry || entry.status !== 'done' || runs.has(itemId)) return false
+  if (entry.checked && !entry.damaged) return false
   if (detail.isMissing || detail.isInvalid || migrationActive.has(itemId)) return false
   const sizes = await serverFileSizes(entry, detail)
-  let damaged = false
-  try {
-    damaged = entry.tracks.some((t) => {
-      const want = sizes.get(t.index)
-      if (!want) return false
-      return Math.abs((new File(t.uri).size ?? 0) - want) > want * SIZE_TOLERANCE
-    })
-  } catch {
-    return false
-  }
+  const compared = sizes.size === entry.tracks.length
+  // A copy that already failed and cannot be compared is not worth keeping.
+  const damaged = hasWrongSize(entry, sizes) || (entry.damaged === true && !compared)
   if (state.byId.get(itemId) !== entry) return false
   if (!damaged) {
-    if (sizes.size === entry.tracks.length) {
-      patch(itemId, { checked: true })
+    if (compared) {
+      patch(itemId, { checked: true, damaged: undefined })
       persist()
     }
     return false
   }
+  if (state.maxBytes === 0) return false
   const { getState } = await import('./store')
-  const player = getState()
-  if (player.nowPlaying?.itemId === itemId && (player.isPlaying || player.carActive)) {
+  const onFile = (): boolean => {
+    const s = getState()
+    return s.nowPlaying?.itemId === itemId && s.nowPlaying.url.startsWith('file://')
+  }
+  const busy = (): boolean =>
+    getState().nowPlaying?.itemId === itemId &&
+    (getState().carActive || (getState().isPlaying && onFile()))
+  // A flagged copy is being swapped for the stream right now; let that finish
+  // rather than reload the book underneath it.
+  for (let i = 0; entry.damaged && onFile() && i < 30; i += 1) {
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  if (busy()) {
     repairWaiting = true
     return false
   }
+  if (state.byId.get(itemId)?.status !== 'done' || runs.has(itemId)) return false
   breadcrumb('downloads', `${itemId.slice(0, 8)} is not whole on this phone; downloading again`)
   await deleteDownload(itemId)
   void downloadItem(itemId, entry.title, entry.author)
@@ -1827,6 +1943,8 @@ function cancelQueueSettleWait(): void {
 export function localSourceFor(itemId: string): DownloadEntry | null {
   const e = state.byId.get(itemId)
   if (!e || e.status !== 'done' || e.tracks.length === 0) return null
+  // Offline a damaged copy is still the only one, and plays up to where it stops.
+  if ((e.damaged || unreadable.has(itemId)) && getSession() && !isOfflineMode()) return null
   try {
     // Check EVERY track, not just the first. A multi-track book whose later
     // files went missing passed this check and then failed in native the moment

@@ -75,6 +75,7 @@ import {
   applyAutoDownloadsOnReconnect,
   startMetadataSweep,
   migrateOversizedDownloads,
+  checkDownloads,
 } from '@/player/downloads'
 import { getQueueState } from '@/player/queue'
 import { hydrateCatalog, backfillCatalog } from '@/player/offlineCatalog'
@@ -642,6 +643,8 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
         // with the server's parts of it. Delayed and serial; skipped on cellular
         // and when the server has no parts to offer.
         migrateOversizedDownloads()
+        // Replace downloads that were cut short.
+        void checkDownloads()
         // Everything above still runs when the user chose offline mode - they ARE
         // online now, so their listening should sync and their queue should
         // refresh. Only the SCREEN respects the choice: flipping to `ready` here
@@ -1120,6 +1123,7 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
         transportFailures.current = 0
         setConnectionLost(false)
         void flushPendingProgress()
+        void checkDownloads()
       }
     } finally {
       checkingLost.current = false
