@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReadAlongTimings } from '@hearthshelf/core'
 import { getReadAlong } from '@/api/readAlong'
+import { useConnectionLost, useIsOffline } from '@/api/useIsOffline'
 import { getState, getTrackId, requestSeek, subscribe } from '@/player/store'
 import { playItemById } from '@/player/playback'
 import { READ_ALONG_ENGINE_JS } from './readAlongScript.generated'
@@ -36,6 +37,8 @@ interface Options {
 export function useReadAlong({ itemId, ready, color, injectJavascript }: Options) {
   const [timings, setTimings] = useState<ReadAlongTimings | null>(null)
   const [following, setFollowing] = useState(true)
+  const lost = useConnectionLost()
+  const offline = useIsOffline() || lost
   const isPlayingThis = useSyncExternalStore(subscribe, getTrackId, getTrackId) === itemId
   // useReader() hands back a new function every render; effects must not see it.
   const inject = useRef(injectJavascript)
@@ -45,12 +48,13 @@ export function useReadAlong({ itemId, ready, color, injectJavascript }: Options
     if (!itemId) return
     let cancelled = false
     void getReadAlong(itemId).then((t) => {
-      if (!cancelled) setTimings(t)
+      // Asked again when the connection changes; never drop timings we have.
+      if (!cancelled) setTimings((cur) => cur ?? t)
     })
     return () => {
       cancelled = true
     }
-  }, [itemId])
+  }, [itemId, offline])
 
   const running = ready && timings !== null
   useEffect(() => {

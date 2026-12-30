@@ -7,7 +7,8 @@ import {
   getInfoAsync,
   moveAsync,
 } from 'expo-file-system/legacy'
-import { ABS_ENDPOINTS } from '@hearthshelf/core'
+import { ABS_ENDPOINTS, type ABSLibraryItemDetail } from '@hearthshelf/core'
+import { downloadFolderUri, getReadAlong } from '@/api/readAlong'
 import { getSession } from '@/api/session'
 import { isOfflineMode } from '@/player/syncState'
 
@@ -20,6 +21,9 @@ import { isOfflineMode } from '@/player/syncState'
 //
 // The last copy opened stays in the cache, so a book read before still opens
 // with no connection (or on Wi-Fi that hangs instead of failing).
+//
+// A downloaded audiobook keeps its EPUB in its download folder instead, where the
+// system never clears it and deleting the download removes it.
 
 /** Give up on a download that has received nothing for this long. A whole-file
  *  deadline would cut off a big book on a slow but working link. */
@@ -74,7 +78,39 @@ async function downloadEbook(url: string, token: string, fileUri: string): Promi
   }
 }
 
+const downloadedEbookUri = (itemId: string) => `${downloadFolderUri(itemId)}book.epub`
+
+/**
+ * Keep a downloaded audiobook's EPUB and read-along timings with it, so the page
+ * opens with no connection. Fetches the EPUB only when it is new or changed on
+ * the server. Best-effort: the next metadata sweep tries again.
+ */
+export async function saveEbookWithDownload(detail: ABSLibraryItemDetail): Promise<void> {
+  const session = getSession()
+  const book = detail.media?.ebookFile
+  if (!session || book?.ebookFormat?.toLowerCase() !== 'epub') return
+  try {
+    const folder = await getInfoAsync(downloadFolderUri(detail.id))
+    if (!folder.exists) return
+    const fileUri = downloadedEbookUri(detail.id)
+    const have = await getInfoAsync(fileUri)
+    const size = book.metadata?.size
+    if (!have.exists || (size && have.size !== size)) {
+      await downloadEbook(
+        `${session.serverUrl}${ABS_ENDPOINTS.itemEbook(detail.id)}`,
+        session.token,
+        fileUri,
+      )
+    }
+    await getReadAlong(detail.id)
+  } catch {
+    // The page still opens online.
+  }
+}
+
 export async function fetchEbookFileUri(itemId: string): Promise<string> {
+  const saved = await cachedEbookUri(downloadedEbookUri(itemId))
+  if (saved) return saved
   const dir = cacheDirectory ?? documentDirectory
   if (!dir) throw new EbookError('no_cache_dir')
   const fileUri = `${dir}reader-${itemId}.epub`

@@ -10,6 +10,7 @@ import { useRouter } from 'expo-router'
 import { Reader, ReaderProvider, useReader } from '@epubjs-react-native/core'
 import type { Location } from '@epubjs-react-native/core'
 import { cfiStorageKey, READ_ALONG_COLORS, READER_THEMES } from '@hearthshelf/core'
+import { useConnectionLost, useIsOffline } from '@/api/useIsOffline'
 import { AppText, IconButton } from '@/ui/primitives'
 import { icons } from '@/ui/icons'
 import { radius } from '@/ui/theme'
@@ -40,6 +41,10 @@ function Page({ itemId, onShowCover }: PlayerPageProps) {
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [rendered, setRendered] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const lost = useConnectionLost()
+  const offline = useIsOffline() || lost
+  const wasOffline = useRef(offline)
   const startAt = useRef<string | undefined>(undefined)
   const paper = READER_THEMES[prefs.theme]
   const epubTheme = useMemo(
@@ -50,6 +55,7 @@ function Page({ itemId, onShowCover }: PlayerPageProps) {
 
   useEffect(() => {
     let cancelled = false
+    setError(null)
     void hydrateReaderPrefs()
     ;(async () => {
       try {
@@ -63,7 +69,13 @@ function Page({ itemId, onShowCover }: PlayerPageProps) {
     return () => {
       cancelled = true
     }
-  }, [itemId])
+  }, [itemId, attempt])
+
+  // Back online: a page that could not load tries again on its own.
+  useEffect(() => {
+    if (wasOffline.current && !offline && error && !src) setAttempt((n) => n + 1)
+    wasOffline.current = offline
+  }, [offline, error, src])
 
   // changeTheme and changeFontSize are new functions every render.
   useEffect(() => {
@@ -112,9 +124,25 @@ function Page({ itemId, onShowCover }: PlayerPageProps) {
       {error || !src ? (
         <View style={[StyleSheet.absoluteFill, styles.center]}>
           {error ? (
-            <AppText style={{ color: paper.ink, textAlign: 'center' }}>
-              {ebookErrorText(error)}
-            </AppText>
+            <>
+              <AppText style={{ color: paper.ink, textAlign: 'center' }}>
+                {ebookErrorText(error)}
+              </AppText>
+              {src ? null : (
+                <Pressable
+                  onPress={() => setAttempt((n) => n + 1)}
+                  accessibilityRole="button"
+                  style={[
+                    styles.retry,
+                    { backgroundColor: paper.surface, borderColor: paper.line },
+                  ]}
+                >
+                  <AppText style={{ color: paper.ink, fontSize: 14, fontWeight: '600' }}>
+                    Try again
+                  </AppText>
+                </Pressable>
+              )}
+            </>
           ) : (
             <ActivityIndicator color={paper.ink} />
           )}
@@ -156,6 +184,13 @@ function Page({ itemId, onShowCover }: PlayerPageProps) {
 const styles = StyleSheet.create({
   page: { flex: 1, alignSelf: 'stretch', borderRadius: radius.card, overflow: 'hidden' },
   center: { alignItems: 'center', justifyContent: 'center', padding: 24 },
+  retry: {
+    marginTop: 16,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
   buttons: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', gap: 8 },
   button: {
     width: 38,
